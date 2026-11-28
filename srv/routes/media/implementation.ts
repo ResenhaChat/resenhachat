@@ -67,7 +67,8 @@ export class MediaRouteImplementation extends BaseRouteImplementation<Attachment
             String(oRow.Kind),
             String(oRow.$mediaContentType ?? ''),
             bDownload,
-            String(oRow.$mediaProperty ?? '')
+            String(oRow.$mediaProperty ?? ''),
+            oRow.$mediaViewOnce === true
         ));
 
     }

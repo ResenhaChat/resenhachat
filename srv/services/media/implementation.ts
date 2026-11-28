@@ -1,7 +1,7 @@
 import { Either, left, right } from '@sweet-monads/either';
 import { AbstractError, ConflictError, NotFoundError, PermissionDenied, TooManyRequestsError, ValidationError } from '@/errors';
 import { UUID_PATTERN } from '@/constants/ids';
-import { BLOCKED_FILE_EXTENSIONS, FILE_NAME_CONTROL_PATTERN, FILE_NAME_MAX_LENGTH, FILE_NAME_TRAILING_PATTERN, IMAGE_MIME_TYPES, MEDIA_LIMITS, MIME_TYPE_PATTERN, PDF_MIME_TYPE, THUMBNAIL_MIME_TYPES, UPLOAD_KINDS, VIDEO_MIME_TYPES } from '@/constants/media';
+import { AUDIO_MIME_TYPES, BLOCKED_FILE_EXTENSIONS, FILE_NAME_CONTROL_PATTERN, FILE_NAME_MAX_LENGTH, FILE_NAME_TRAILING_PATTERN, IMAGE_MIME_TYPES, MEDIA_LIMITS, MIME_ALIASES, MIME_TYPE_PATTERN, PDF_MIME_TYPE, THUMBNAIL_MIME_TYPES, UPLOAD_KINDS, VIDEO_MIME_TYPES } from '@/constants/media';
 import { ImageProcessor } from '@/infrastructure/ImageProcessor';
 import { MediaSignature } from '@/infrastructure/MediaSignature';
 import { AttachmentModel } from '@/models/attachment';
@@ -29,11 +29,25 @@ const THUMBNAIL_LIMIT: SizeLimit = { Bytes: MEDIA_LIMITS.thumbnailMaxBytes, Key:
 
 const KIND_VALUES: readonly string[] = Object.values(UPLOAD_KINDS);
 
-const INLINE_MIME_PATTERN = /^(image|video)\//;
+const INLINE_MIME_PATTERN = /^(image|video|audio)\//;
 
 const OCTET_STREAM = 'application/octet-stream';
 
 const THUMBNAIL_PROPERTY = 'Thumbnail';
+
+const HOUR_MILLIS = 60 * 60 * 1000;
+
+const MAX_BYTES_BY_KIND: Readonly<Record<string, number>> = {
+    [UPLOAD_KINDS.Image]: MEDIA_LIMITS.imageMaxBytes,
+    [UPLOAD_KINDS.Video]: MEDIA_LIMITS.videoMaxBytes,
+    [UPLOAD_KINDS.Audio]: MEDIA_LIMITS.audioMaxBytes
+};
+
+const MIME_TYPES_BY_KIND: Readonly<Record<string, readonly string[]>> = {
+    [UPLOAD_KINDS.Image]: IMAGE_MIME_TYPES,
+    [UPLOAD_KINDS.Video]: VIDEO_MIME_TYPES,
+    [UPLOAD_KINDS.Audio]: AUDIO_MIME_TYPES
+};
 
 export class MediaServiceImplementation extends BaseServiceImplementation<AttachmentModel> implements MediaService {
 
@@ -93,7 +107,7 @@ export class MediaServiceImplementation extends BaseServiceImplementation<Attach
 
             const oUpload = oLoaded.value;
 
-            if (Payload.ContentType !== oUpload.MimeType) {
+            if (this.normalizeMime(Payload.ContentType) !== oUpload.MimeType) {
                 return left(new ValidationError('error.mimeMismatch'));
             }
 
@@ -183,24 +197,41 @@ export class MediaServiceImplementation extends BaseServiceImplementation<Attach
     }
 
 
-    public async linkToMessage(UploadId: string, MessageId: string): Promise<Either<AbstractError, boolean>> {
+    public async linkToMessage(UploadId: string, MessageId: string, ViewOnce: boolean): Promise<Either<AbstractError, boolean>> {
 
-        const iLinked = await this.Repository.linkToMessage(UploadId, MessageId);
+        const iLinked = await this.Repository.linkToMessage(UploadId, MessageId, ViewOnce);
 
         return iLinked === 1 ? right(true) : left(new ConflictError('error.uploadAlreadyUsed'));
 
     }
 
 
-    public deliveryOf(Kind: string, MimeType: string, Download: boolean, Property: string): MediaDeliveryPlan {
+    public deliveryOf(Kind: string, MimeType: string, Download: boolean, Property: string, ViewOnce: boolean): MediaDeliveryPlan {
 
         if (Property === THUMBNAIL_PROPERTY) {
-            return { MimeType, Inline: true };
+            return { MimeType, Inline: true, NoStore: false };
+        }
+
+        if (ViewOnce) {
+            return { MimeType, Inline: true, NoStore: true };
         }
 
         const bInline = !Download && Kind !== UPLOAD_KINDS.File && INLINE_MIME_PATTERN.test(MimeType);
 
-        return { MimeType: bInline ? MimeType : OCTET_STREAM, Inline: bInline };
+        return { MimeType: bInline ? MimeType : OCTET_STREAM, Inline: bInline, NoStore: false };
+
+    }
+
+
+    public async removeOrphanUploads(Now: Date): Promise<Either<AbstractError, number>> {
+
+        return this.execute<number>(async () => {
+
+            const sCutoff = new Date(Now.getTime() - MEDIA_LIMITS.orphanUploadHours * HOUR_MILLIS).toISOString();
+
+            return right(await this.Repository.deleteOrphansCreatedBefore(sCutoff));
+
+        });
 
     }
 
@@ -217,7 +248,7 @@ export class MediaServiceImplementation extends BaseServiceImplementation<Attach
             return left(new ValidationError('error.kindInvalid'));
         }
 
-        const sMimeType = typeof Input.MimeType === 'string' ? Input.MimeType.trim().toLowerCase() : '';
+        const sMimeType = this.normalizeMime(Input.MimeType);
 
         if (!MIME_TYPE_PATTERN.test(sMimeType) || !this.isMimeAllowed(sKind, sMimeType)) {
             return left(new ValidationError('error.mimeNotAllowed'));
@@ -229,7 +260,7 @@ export class MediaServiceImplementation extends BaseServiceImplementation<Attach
             return left(oName.value);
         }
 
-        return this.validateSize(Input.Size, sKind).chain((iSize) => this.validateMeasures(Input).map((oMeasures) => ({
+        return this.validateSize(Input.Size, sKind).chain((iSize) => this.validateMeasures(Input, sKind).map((oMeasures) => ({
             ...oMeasures,
             ConversationId: Input.Conversation_ID as string,
             Kind: sKind,
@@ -279,7 +310,7 @@ export class MediaServiceImplementation extends BaseServiceImplementation<Attach
     }
 
 
-    private validateMeasures(Input: CreateUploadInput): Either<AbstractError, ValidMeasures> {
+    private validateMeasures(Input: CreateUploadInput, Kind: string): Either<AbstractError, ValidMeasures> {
 
         const bDimensionsValid = [Input.Width, Input.Height].every((iValue) => iValue === undefined || this.isInRange(iValue, MEDIA_LIMITS.maxPixelDimension));
 
@@ -287,11 +318,39 @@ export class MediaServiceImplementation extends BaseServiceImplementation<Attach
             return left(new ValidationError('error.dimensionInvalid', { max: MEDIA_LIMITS.maxPixelDimension }));
         }
 
-        if (Input.DurationSeconds !== undefined && !this.isInRange(Input.DurationSeconds, MEDIA_LIMITS.maxDurationSeconds)) {
-            return left(new ValidationError('error.durationInvalid', { max: MEDIA_LIMITS.maxDurationSeconds }));
+        const oDuration = Kind === UPLOAD_KINDS.Audio ? this.validateAudioDuration(Input.DurationSeconds) : this.validateDuration(Input.DurationSeconds);
+
+        if (oDuration.isLeft()) {
+            return left(oDuration.value);
         }
 
         return right({ Width: Input.Width, Height: Input.Height, DurationSeconds: Input.DurationSeconds });
+
+    }
+
+
+    private validateDuration(DurationSeconds: number | undefined): Either<AbstractError, boolean> {
+
+        if (DurationSeconds !== undefined && !this.isInRange(DurationSeconds, MEDIA_LIMITS.maxDurationSeconds)) {
+            return left(new ValidationError('error.durationInvalid', { max: MEDIA_LIMITS.maxDurationSeconds }));
+        }
+
+        return right(true);
+
+    }
+
+
+    private validateAudioDuration(DurationSeconds: number | undefined): Either<AbstractError, boolean> {
+
+        if (!Number.isInteger(DurationSeconds) || (DurationSeconds as number) < 1) {
+            return left(new ValidationError('error.audioDurationRequired'));
+        }
+
+        if ((DurationSeconds as number) > MEDIA_LIMITS.audioMaxSeconds) {
+            return left(new ValidationError('error.audioTooLong', { max: MEDIA_LIMITS.audioMaxSeconds }));
+        }
+
+        return right(true);
 
     }
 
@@ -373,6 +432,10 @@ export class MediaServiceImplementation extends BaseServiceImplementation<Attach
             return left(new ValidationError('error.invalidVideo'));
         }
 
+        if (Upload.Kind === UPLOAD_KINDS.Audio && !MediaSignature.isAudio(Content, Upload.MimeType)) {
+            return left(new ValidationError('error.invalidAudio'));
+        }
+
         return right({ Content, MimeType: Upload.MimeType, Size: Content.length, UploadedAt: sUploadedAt });
 
     }
@@ -434,22 +497,25 @@ export class MediaServiceImplementation extends BaseServiceImplementation<Attach
 
     private maxBytesOf(Kind: string): number {
 
-        if (Kind === UPLOAD_KINDS.Image) {
-            return MEDIA_LIMITS.imageMaxBytes;
-        }
-
-        return Kind === UPLOAD_KINDS.Video ? MEDIA_LIMITS.videoMaxBytes : MEDIA_LIMITS.fileMaxBytes;
+        return MAX_BYTES_BY_KIND[Kind] ?? MEDIA_LIMITS.fileMaxBytes;
 
     }
 
 
     private isMimeAllowed(Kind: string, MimeType: string): boolean {
 
-        if (Kind === UPLOAD_KINDS.Image) {
-            return IMAGE_MIME_TYPES.includes(MimeType);
-        }
+        const aAllowed = MIME_TYPES_BY_KIND[Kind];
 
-        return Kind !== UPLOAD_KINDS.Video || VIDEO_MIME_TYPES.includes(MimeType);
+        return aAllowed ? aAllowed.includes(MimeType) : true;
+
+    }
+
+
+    private normalizeMime(Value: unknown): string {
+
+        const sMimeType = typeof Value === 'string' ? Value.trim().toLowerCase() : '';
+
+        return Object.hasOwn(MIME_ALIASES, sMimeType) ? MIME_ALIASES[sMimeType] : sMimeType;
 
     }
 

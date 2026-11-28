@@ -40,6 +40,13 @@ export class ListingControllerImplementation extends BaseControllerImplementatio
     }
 
 
+    public async applyViewStates(UserId: string, Rows: Message | Message[] | undefined): Promise<void> {
+
+        await this.Service.applyViewStates(UserId, Rows);
+
+    }
+
+
     public async translateLastMessages(Locale: string | undefined, Rows: Conversation | Conversation[] | undefined): Promise<void> {
 
         await this.Service.translateLastMessages(Locale, Rows);

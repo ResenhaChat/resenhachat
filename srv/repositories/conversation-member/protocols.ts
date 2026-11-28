@@ -8,6 +8,7 @@ export interface ConversationMemberRepository extends BaseRepository<Conversatio
     findRoles(UserId: string, ConversationIds: string[]): Promise<Map<string, string>>;
     findDirectPeers(UserId: string, ConversationIds: string[]): Promise<Map<string, string>>;
     findUserIds(ConversationId: string): Promise<string[]>;
+    findRecipientIds(ConversationId: string, SentAt: string, SenderId: string): Promise<string[]>;
     findMutedUserIds(ConversationId: string, Now: string): Promise<string[]>;
     create(Member: ConversationMemberModel): Promise<void>;
     createMany(Members: ConversationMemberModel[]): Promise<void>;

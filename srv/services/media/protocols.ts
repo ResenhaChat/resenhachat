@@ -34,6 +34,7 @@ export type UploadThumbnail = {
 export type MediaDeliveryPlan = {
     MimeType: string;
     Inline: boolean;
+    NoStore: boolean;
 };
 
 export interface MediaService extends BaseService<AttachmentModel> {
@@ -41,6 +42,7 @@ export interface MediaService extends BaseService<AttachmentModel> {
     prepareContent(UserId: string, UploadId: string, Payload: MediaPayload): Promise<Either<AbstractError, UploadContent>>;
     prepareThumbnail(UserId: string, UploadId: string, Payload: MediaPayload): Promise<Either<AbstractError, UploadThumbnail>>;
     requireReadyUpload(UserId: string, ConversationId: string, UploadId: string): Promise<Either<AbstractError, AttachmentModel>>;
-    linkToMessage(UploadId: string, MessageId: string): Promise<Either<AbstractError, boolean>>;
-    deliveryOf(Kind: string, MimeType: string, Download: boolean, Property: string): MediaDeliveryPlan;
+    linkToMessage(UploadId: string, MessageId: string, ViewOnce: boolean): Promise<Either<AbstractError, boolean>>;
+    deliveryOf(Kind: string, MimeType: string, Download: boolean, Property: string, ViewOnce: boolean): MediaDeliveryPlan;
+    removeOrphanUploads(Now: Date): Promise<Either<AbstractError, number>>;
 }

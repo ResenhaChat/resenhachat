@@ -102,6 +102,21 @@ export class ConversationMemberRepositoryImplementation extends BaseRepositoryIm
     }
 
 
+    public async findRecipientIds(ConversationId: string, SentAt: string, SenderId: string): Promise<string[]> {
+
+        const oRows: { User_ID: string }[] = await cds.run(
+            SELECT.from(this.getEntity()).columns('User_ID').where({
+                Conversation_ID: ConversationId,
+                User_ID: { '!=': SenderId },
+                JoinedAt: { '<=': SentAt }
+            })
+        );
+
+        return oRows.map((oRow) => oRow.User_ID);
+
+    }
+
+
     public async findMutedUserIds(ConversationId: string, Now: string): Promise<string[]> {
 
         const oRows: { User_ID: string }[] = await cds.run(

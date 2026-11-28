@@ -5,6 +5,9 @@ import { SystemText } from '@/infrastructure/SystemText';
 import { ConversationRepository } from '@/repositories/conversation';
 import { ConversationMemberRepository } from '@/repositories/conversation-member';
 import { MessageRepository } from '@/repositories/message';
+import { MessageViewRepository } from '@/repositories/message-view';
+import { AttachmentRepository } from '@/repositories/attachment';
+import { MessageViewModel } from '@/models/message-view';
 import { UserModel } from '@/models/user';
 import { UserRepository } from '@/repositories/user';
 import { ListingService } from './protocols';
@@ -38,7 +41,9 @@ export class ListingServiceImplementation extends BaseServiceImplementation<Conv
         private readonly Conversations: ConversationRepository,
         private readonly Members: ConversationMemberRepository,
         private readonly Users: UserRepository,
-        private readonly MessageItems: MessageRepository
+        private readonly MessageItems: MessageRepository,
+        private readonly Views: MessageViewRepository,
+        private readonly Attachments: AttachmentRepository
     ) {
 
         super();
@@ -134,6 +139,37 @@ export class ListingServiceImplementation extends BaseServiceImplementation<Conv
     }
 
 
+    public async applyViewStates(UserId: string, Rows: Message | Message[] | undefined): Promise<void> {
+
+        const aRows = this.toArray(Rows).filter((oRow) => !!oRow.ID);
+        const aInfo = await this.MessageItems.findViewOnceInfo(aRows.map((oRow) => oRow.ID as string));
+        const oSenders = new Map<string, string | null>(aInfo.map((oInfo): [string, string | null] => [oInfo.ID, oInfo.Sender_ID]));
+
+        if (!oSenders.size) {
+            return;
+        }
+
+        const aIds = [...oSenders.keys()];
+        const oViewers = this.viewersOf(await this.Views.findByMessageIds(aIds));
+        const aExpired = new Set(await this.Attachments.findExpiredMessageIds(aIds));
+
+        aRows.filter((oRow) => oSenders.has(oRow.ID as string)).forEach((oRow) => {
+
+            const sId = oRow.ID as string;
+            const aViewerIds = oViewers.get(sId) ?? [];
+            const bSender = oSenders.get(sId) === UserId;
+
+            Object.assign(oRow, {
+                ViewedByMe: bSender || aViewerIds.includes(UserId),
+                ViewCount: bSender ? aViewerIds.length : null,
+                IsExpired: aExpired.has(sId)
+            });
+
+        });
+
+    }
+
+
     public async translateLastMessages(Locale: string | undefined, Rows: Conversation | Conversation[] | undefined): Promise<void> {
 
         const aTargets = this.toArray(Rows)
@@ -176,6 +212,17 @@ export class ListingServiceImplementation extends BaseServiceImplementation<Conv
             }
 
         });
+
+    }
+
+
+    private viewersOf(Views: MessageViewModel[]): Map<string, string[]> {
+
+        const oViewers = new Map<string, string[]>();
+
+        Views.forEach((oView) => oViewers.set(oView.MessageId, [...(oViewers.get(oView.MessageId) ?? []), oView.UserId]));
+
+        return oViewers;
 
     }
 

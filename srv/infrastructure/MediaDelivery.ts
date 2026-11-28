@@ -5,9 +5,11 @@ export type DeliveredRow = Record<string, unknown>;
 export type DeliveryPlan = {
     MimeType: string;
     Inline: boolean;
+    NoStore: boolean;
 };
 
 type HttpRequest = {
+    method?: string;
     query?: Record<string, unknown>;
     originalUrl?: string;
     url?: string;
@@ -15,10 +17,15 @@ type HttpRequest = {
 
 type HttpPair = {
     req: HttpRequest;
-    res: { setHeader(Name: string, Value: string): unknown };
+    res: {
+        setHeader(Name: string, Value: string): unknown;
+        once(Event: 'finish', Listener: () => void): unknown;
+    };
 };
 
 type QueryColumn = { as?: string; ref?: string[] };
+
+type StreamQuery = { SELECT?: { columns?: QueryColumn[] }; _propertyAccess?: string };
 
 const STREAM_MARKER = '$mediaContentType';
 
@@ -28,13 +35,30 @@ const FILE_NAME_MARKER = '$mediaContentDispositionFilename';
 
 const PROPERTY_MARKER = '$mediaProperty';
 
+const VIEW_ONCE_MARKER = '$mediaViewOnce';
+
+const ATTACHMENT_ID_MARKER = '$mediaAttachmentId';
+
+const MESSAGE_ID_MARKER = '$mediaMessageId';
+
 const BATCH_SUFFIX = '/$batch';
+
+const NO_STORE = 'no-store';
 
 export class MediaDelivery {
 
+    public static streamPropertyOf(Query: unknown): string | undefined {
+
+        const oQuery = Query as StreamQuery | undefined;
+
+        return oQuery?.SELECT?.columns?.some((oColumn) => oColumn.as === STREAM_MARKER) ? oQuery._propertyAccess : undefined;
+
+    }
+
+
     public static requireStreamColumns(Query: unknown): void {
 
-        const oQuery = Query as { SELECT?: { columns?: QueryColumn[] }; _propertyAccess?: string } | undefined;
+        const oQuery = Query as StreamQuery | undefined;
         const aColumns = oQuery?.SELECT?.columns;
 
         if (!aColumns?.some((oColumn) => oColumn.as === STREAM_MARKER)) {
@@ -45,20 +69,66 @@ export class MediaDelivery {
             aColumns.push({ ref: ['Kind'] });
         }
 
+        aColumns.push({ ref: ['ID'], as: ATTACHMENT_ID_MARKER } as QueryColumn);
+        aColumns.push({ ref: ['Message', 'ID'], as: MESSAGE_ID_MARKER } as QueryColumn);
+        aColumns.push({ ref: ['Message', 'IsViewOnce'], as: VIEW_ONCE_MARKER } as QueryColumn);
         aColumns.push({ val: oQuery?._propertyAccess ?? '', as: PROPERTY_MARKER } as QueryColumn);
+
+    }
+
+
+    public static isStreamRow(Row: DeliveredRow | undefined): boolean {
+
+        return !!Row && STREAM_MARKER in Row;
+
+    }
+
+
+    public static isDownload(): boolean {
+
+        return this.httpOf()?.req.query?.download === '1';
+
+    }
+
+
+    public static httpMethod(): string | undefined {
+
+        return this.httpOf()?.req.method;
+
+    }
+
+
+    /** Roda o ouvinte quando a resposta HTTP termina (depois de o stream sair); sem HTTP, roda já. */
+    public static whenResponded(Listener: () => void): void {
+
+        const oHttp = this.httpOf();
+
+        if (oHttp) {
+            oHttp.res.once('finish', Listener);
+            return;
+        }
+
+        Listener();
 
     }
 
 
     public static apply(Rows: unknown, planOf: (Row: DeliveredRow, Download: boolean) => DeliveryPlan): void {
 
-        const oHttp = cds.context?.http as HttpPair | undefined;
+        const oHttp = this.httpOf();
         const aRows = (Array.isArray(Rows) ? Rows : [Rows]) as DeliveredRow[];
-        const bDownload = oHttp?.req.query?.download === '1';
+        const bDownload = this.isDownload();
 
         aRows
-            .filter((oRow) => oRow && STREAM_MARKER in oRow)
+            .filter((oRow) => this.isStreamRow(oRow))
             .forEach((oRow) => this.deliver(oRow, planOf(oRow, bDownload), oHttp));
+
+    }
+
+
+    private static httpOf(): HttpPair | undefined {
+
+        return cds.context?.http as HttpPair | undefined;
 
     }
 
@@ -76,6 +146,10 @@ export class MediaDelivery {
 
         Http.res.setHeader('Content-Type', Plan.MimeType);
         Http.res.setHeader('Content-Disposition', this.dispositionOf(sDisposition, Row[FILE_NAME_MARKER]));
+
+        if (Plan.NoStore) {
+            Http.res.setHeader('Cache-Control', NO_STORE);
+        }
 
     }
 

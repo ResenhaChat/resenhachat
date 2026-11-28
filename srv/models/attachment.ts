@@ -2,7 +2,7 @@ import { MessageAttachment, MessageAttachments } from '@models/apps/dflc/resenha
 import { Upload } from '@models/ChatService';
 import { MessageArgs } from '@/errors';
 import { LAST_MESSAGE_PREVIEW_LENGTH } from '@/constants/conversations';
-import { UPLOAD_KINDS } from '@/constants/media';
+import { UPLOAD_KINDS, VIEW_ONCE_KINDS } from '@/constants/media';
 import { AuditProperties, BaseModel } from './base';
 
 export type MediaPreview = {
@@ -75,6 +75,8 @@ export class AttachmentModel extends BaseModel {
 
     public get IsUploaded(): boolean { return !!this.properties.UploadedAt; }
 
+    public get AllowsViewOnce(): boolean { return VIEW_ONCE_KINDS.includes(this.properties.Kind); }
+
     public isOwnedBy(UserId: string): boolean {
 
         return this.properties.UploaderId === UserId;
@@ -82,9 +84,13 @@ export class AttachmentModel extends BaseModel {
     }
 
 
-    public previewFor(Caption?: string): MediaPreview {
+    public previewFor(Caption?: string, ViewOnce = false): MediaPreview {
 
-        const sCaption = (Caption ?? '').slice(0, LAST_MESSAGE_PREVIEW_LENGTH);
+        if (ViewOnce) {
+            return { Key: `preview.viewOnce${this.properties.Kind}`, Args: {} };
+        }
+
+        const sCaption = this.properties.Kind === UPLOAD_KINDS.Audio ? '' : (Caption ?? '').slice(0, LAST_MESSAGE_PREVIEW_LENGTH);
 
         if (sCaption) {
             return { Key: `preview.${this.previewPrefix()}Caption`, Args: { caption: sCaption } };
@@ -92,6 +98,10 @@ export class AttachmentModel extends BaseModel {
 
         if (this.properties.Kind === UPLOAD_KINDS.File) {
             return { Key: 'preview.file', Args: { name: this.FileName } };
+        }
+
+        if (this.properties.Kind === UPLOAD_KINDS.Audio) {
+            return { Key: 'preview.audio', Args: { duration: this.durationText() } };
         }
 
         return { Key: `preview.${this.previewPrefix()}`, Args: {} };
@@ -138,6 +148,15 @@ export class AttachmentModel extends BaseModel {
     private previewPrefix(): string {
 
         return this.properties.Kind.toLowerCase();
+
+    }
+
+
+    private durationText(): string {
+
+        const iSeconds = this.properties.DurationSeconds ?? 0;
+
+        return `${Math.floor(iSeconds / 60)}:${String(iSeconds % 60).padStart(2, '0')}`;
 
     }
 

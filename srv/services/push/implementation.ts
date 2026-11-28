@@ -227,10 +227,6 @@ export class PushServiceImplementation extends BaseServiceImplementation<PushSub
 
     private async messageBody(Message: MessageModel): Promise<string> {
 
-        if (Message.IsViewOnce) {
-            return Messages.text('push.viewOnce', PUSH_LOCALE);
-        }
-
         if (Message.Kind !== TEXT_KIND) {
             return this.mediaBody(Message);
         }
@@ -248,7 +244,7 @@ export class PushServiceImplementation extends BaseServiceImplementation<PushSub
             return Messages.text('push.media', PUSH_LOCALE);
         }
 
-        const oPreview = oAttachment.previewFor(Message.Text);
+        const oPreview = oAttachment.previewFor(Message.Text, Message.IsViewOnce);
 
         return Messages.text(oPreview.Key, PUSH_LOCALE, oPreview.Args);
 

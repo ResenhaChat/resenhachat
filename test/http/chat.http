@@ -258,6 +258,33 @@ GET {{chat}}/Attachments(00000000-0000-0000-0000-000000000000)/Thumbnail?mt={{mt
 
 ### Conteudo do anexo inline (imagem/video); com download=1 sai como attachment
 GET {{chat}}/Attachments(00000000-0000-0000-0000-000000000000)/Content?mt={{mt}}&download=1
+### Criar upload de audio (audio/webm, audio/ogg, audio/mp4, audio/mpeg; ate 6 MB e 300 s; DurationSeconds obrigatorio)
+POST {{chat}}/CreateUpload
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "Conversation_ID": "{{geral}}",
+    "Kind": "Audio",
+    "MimeType": "audio/webm",
+    "FileName": "voz.webm",
+    "Size": 2048,
+    "DurationSeconds": 5
+}
+
+### Enviar visualizacao unica (so Upload_ID de Image|Video|Audio, sem Text; quem envia nao reabre; some apos todos abrirem)
+POST {{chat}}/SendMessage
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "Conversation_ID": "{{geral}}",
+    "Upload_ID": "00000000-0000-0000-0000-000000000000",
+    "IsViewOnce": true
+}
+
+### Abrir visualizacao unica (1a vez = 200 no-store; depois 410; remetente 403; thumbnail 404; download=1 403)
+GET {{chat}}/Attachments(00000000-0000-0000-0000-000000000000)/Content?mt={{mt}}
 
 ### Trocar a foto do proprio perfil (stream; saida webp 512x512; AvatarVersion += 1)
 PUT {{chat}}/Me(a0000000-0000-4000-8000-000000000001)/Avatar

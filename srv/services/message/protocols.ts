@@ -9,6 +9,7 @@ export type SendMessageInput = {
     Text?: string;
     ReplyTo_ID?: string;
     Upload_ID?: string;
+    IsViewOnce?: boolean;
 };
 
 export interface MessageService extends BaseService<Message> {

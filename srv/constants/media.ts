@@ -16,12 +16,16 @@ export const MEDIA_LIMITS = {
     maxInputPixels: 50000000,
     maxGifPages: 300,
     maxPendingUploads: 10,
-    maxConcurrentWrites: 4
+    maxConcurrentWrites: 4,
+    audioMaxBytes: 6 * MB,
+    audioMaxSeconds: 300,
+    orphanUploadHours: 24
 } as const;
 
 export const UPLOAD_KINDS = {
     Image: 'Image',
     Video: 'Video',
+    Audio: 'Audio',
     File: 'File'
 } as const;
 
@@ -35,6 +39,14 @@ export const IMAGE_FORMATS: Readonly<Record<string, string>> = {
 export const IMAGE_MIME_TYPES: readonly string[] = Object.keys(IMAGE_FORMATS);
 
 export const VIDEO_MIME_TYPES: readonly string[] = ['video/mp4', 'video/webm', 'video/quicktime'];
+
+export const AUDIO_MIME_TYPES: readonly string[] = ['audio/webm', 'audio/ogg', 'audio/mp4', 'audio/mpeg'];
+
+export const VIEW_ONCE_KINDS: readonly string[] = [UPLOAD_KINDS.Image, UPLOAD_KINDS.Video, UPLOAD_KINDS.Audio];
+
+export const MIME_ALIASES: Readonly<Record<string, string>> = {
+    'audio/x-m4a': 'audio/mp4'
+};
 
 export const AVATAR_MIME_TYPES: readonly string[] = ['image/jpeg', 'image/png', 'image/webp'];
 
@@ -68,3 +80,9 @@ export const THUMBNAIL_QUALITY = 75;
 export const AVATAR_QUALITY = 85;
 
 export const MEDIA_CACHE_CONTROL = 'private, max-age=31536000, immutable';
+
+export const MEDIA_NO_STORE_CACHE_CONTROL = 'no-store';
+
+export const SWEEP_INTERVAL_MILLIS = 60 * 60 * 1000;
+
+export const SWEEP_FIRST_RUN_MILLIS = 60 * 1000;

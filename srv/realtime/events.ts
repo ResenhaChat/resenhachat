@@ -7,6 +7,7 @@ export type RealtimeEvent =
     | { type: 'conversation.updated'; payload: { ConversationId: string } }
     | { type: 'user.updated'; payload: { UserId: string } }
     | { type: 'members.changed'; payload: { ConversationId: string } }
+    | { type: 'message.viewed'; payload: { ConversationId: string; MessageId: string; UserId: string } }
     | { type: 'typing'; payload: { ConversationId: string; UserId: string } }
     | { type: 'ping'; payload: Record<string, never> }
     | { type: 'pong'; payload: Record<string, never> };

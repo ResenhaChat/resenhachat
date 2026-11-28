@@ -251,6 +251,98 @@ async function pdfThumbnailChecks(sAna) {
     check('.txt com miniatura = 400 thumbnailNotAllowed', (await raw('PUT', `/service/Chat/Uploads(${oTxt.body.ID})/Thumbnail`, sAna, sThumb, { 'Content-Type': 'image/jpeg' })).status === 400);
 }
 
+async function attachmentIdOf(sToken, sMessageId) {
+    const oResult = await http('GET', `/service/Chat/Messages?$filter=ID eq ${sMessageId}&$expand=Attachment`, sToken);
+
+    return oResult.body.value?.[0]?.Attachment?.ID;
+}
+
+async function audioChecks(sDavi, sAna) {
+    const sWebm = Buffer.concat([Buffer.from([0x1a, 0x45, 0xdf, 0xa3]), Buffer.alloc(64, 1)]);
+    const sOgg = Buffer.concat([Buffer.from('OggS'), Buffer.alloc(64, 2)]);
+    const sAnaMt = await mediaTokenOf('ana@resenha.dev');
+
+    const oWebm = await createUpload(sDavi, { Conversation_ID: GERAL, Kind: 'Audio', MimeType: 'audio/webm', FileName: 'voz.webm', Size: sWebm.length, DurationSeconds: 5 });
+    check('CreateUpload de audio webm devolve DurationSeconds', oWebm.status === 200 && oWebm.body.DurationSeconds === 5, oWebm);
+    check('PUT audio webm = 204', (await raw('PUT', `/service/Chat/Uploads(${oWebm.body.ID})/Content`, sDavi, sWebm, { 'Content-Type': 'audio/webm' })).status === 204);
+    const oAudio = await sendUpload(sDavi, { Conversation_ID: GERAL, Upload_ID: oWebm.body.ID });
+    check('SendMessage com audio = Kind Audio', oAudio.status < 300 && oAudio.body.Kind === 'Audio', oAudio);
+    const oPtLast = await fetch(`http://${HOST}/service/Chat/Conversations(${GERAL})?$select=LastMessage`, {
+        headers: { Authorization: `Bearer ${sDavi}`, 'Accept-Language': 'pt-BR' }
+    }).then((oResponse) => oResponse.json());
+    check('previa de audio com duracao m:ss (pt-BR)', oPtLast.LastMessage === '🎤 Áudio (0:05)', oPtLast);
+    const oContent = await raw('GET', `/service/Chat/Attachments(${await attachmentIdOf(sDavi, oAudio.body.ID)})/Content?mt=${sAnaMt}`);
+    check('GET audio webm = 200 com MIME real inline', oContent.status === 200 && oContent.headers.get('content-type') === 'audio/webm' && oContent.headers.get('content-disposition').startsWith('inline'), oContent.status);
+
+    const oOgg = await createUpload(sDavi, { Conversation_ID: GERAL, Kind: 'Audio', MimeType: 'audio/ogg', FileName: 'voz.ogg', Size: sOgg.length, DurationSeconds: 3 });
+    await raw('PUT', `/service/Chat/Uploads(${oOgg.body.ID})/Content`, sDavi, sOgg, { 'Content-Type': 'audio/ogg' });
+    const oOggSent = await sendUpload(sDavi, { Conversation_ID: GERAL, Upload_ID: oOgg.body.ID });
+    const oOggContent = await raw('GET', `/service/Chat/Attachments(${await attachmentIdOf(sDavi, oOggSent.body.ID)})/Content?mt=${sAnaMt}`);
+    check('GET audio ogg = 200 audio/ogg', oOggContent.status === 200 && oOggContent.headers.get('content-type') === 'audio/ogg', oOggContent.status);
+
+    check('audio com duracao 0 = 400', (await createUpload(sDavi, { Conversation_ID: GERAL, Kind: 'Audio', MimeType: 'audio/ogg', FileName: 'a.ogg', Size: 10, DurationSeconds: 0 })).status === 400);
+    check('audio com duracao 301 = 400', (await createUpload(sDavi, { Conversation_ID: GERAL, Kind: 'Audio', MimeType: 'audio/ogg', FileName: 'a.ogg', Size: 10, DurationSeconds: 301 })).status === 400);
+    check('audio acima de 6 MB = 413', (await createUpload(sDavi, { Conversation_ID: GERAL, Kind: 'Audio', MimeType: 'audio/mpeg', FileName: 'a.mp3', Size: 7 * 1024 * 1024, DurationSeconds: 60 })).status === 413);
+    const oInvalid = await createUpload(sAna, { Conversation_ID: GERAL, Kind: 'Audio', MimeType: 'audio/ogg', FileName: 'falso.ogg', Size: 10, DurationSeconds: 2 });
+    check('assinatura de audio invalida = 400', (await raw('PUT', `/service/Chat/Uploads(${oInvalid.body.ID})/Content`, sAna, Buffer.from('NOPE000000'), { 'Content-Type': 'audio/ogg' })).status === 400);
+    const oM4a = await createUpload(sAna, { Conversation_ID: GERAL, Kind: 'Audio', MimeType: 'audio/x-m4a', FileName: 'nota.m4a', Size: 20, DurationSeconds: 2 });
+    check('audio/x-m4a normalizado para audio/mp4', oM4a.body.MimeType === 'audio/mp4', oM4a.body);
+    check('miniatura em audio = 400', (await raw('PUT', `/service/Chat/Uploads(${oM4a.body.ID})/Thumbnail`, sAna, Buffer.from('x'), { 'Content-Type': 'image/jpeg' })).status === 400);
+}
+
+async function viewOnceChecks(sDavi, sAna, sJoao, oAnaWs) {
+    const sOgg = Buffer.concat([Buffer.from('OggS'), Buffer.alloc(64, 3)]);
+    const sAnaMt = await mediaTokenOf('ana@resenha.dev');
+    const sJoaoMt = await mediaTokenOf('joao');
+    const sDaviMt = await mediaTokenOf('davi');
+    const oDaviWs = await connect(sDavi);
+    const oSecret = await http('POST', '/service/Chat/CreateConversation', sDavi, { Kind: 'Group', Name: 'Segredo', MemberIds: [ANA, JOAO] });
+    const sSecretId = oSecret.body.ID;
+
+    const oUpload = await createUpload(sDavi, { Conversation_ID: sSecretId, Kind: 'Audio', MimeType: 'audio/ogg', FileName: 'segredo.ogg', Size: sOgg.length, DurationSeconds: 3 });
+    await raw('PUT', `/service/Chat/Uploads(${oUpload.body.ID})/Content`, sDavi, sOgg, { 'Content-Type': 'audio/ogg' });
+    const oView = await sendUpload(sDavi, { Conversation_ID: sSecretId, Upload_ID: oUpload.body.ID, IsViewOnce: true });
+    check('view-once de audio enviado com IsViewOnce', oView.status < 300 && oView.body.IsViewOnce === true, oView);
+    const sAttachmentId = await attachmentIdOf(sDavi, oView.body.ID);
+    const oMeta = await http('GET', `/service/Chat/Attachments(${sAttachmentId})?$select=FileName,DurationSeconds`, sAna);
+    check('view-once: anexo sem FileName e com duracao', oMeta.body.FileName === null && oMeta.body.DurationSeconds === 3, oMeta.body);
+
+    check('view-once: remetente GET = 403', (await raw('GET', `/service/Chat/Attachments(${sAttachmentId})/Content?mt=${sDaviMt}`)).status === 403);
+    check('view-once: remetente GET pela navegacao Messages(id)/Attachment/Content = 403', (await raw('GET', `/service/Chat/Messages(${oView.body.ID})/Attachment/Content?mt=${sDaviMt}`)).status === 403);
+    check('view-once: HEAD com Bearer = 405', (await raw('HEAD', `/service/Chat/Attachments(${sAttachmentId})/Content`, sAna)).status === 405);
+    check('view-once: download=1 = 403', (await raw('GET', `/service/Chat/Attachments(${sAttachmentId})/Content?mt=${sAnaMt}&download=1`)).status === 403);
+    check('view-once: thumbnail = 404', (await raw('GET', `/service/Chat/Attachments(${sAttachmentId})/Thumbnail?mt=${sAnaMt}`)).status === 404);
+    const oAna = await raw('GET', `/service/Chat/Attachments(${sAttachmentId})/Content?mt=${sAnaMt}`);
+    check('view-once: ana GET = 200 audio/ogg no-store', oAna.status === 200 && oAna.headers.get('content-type') === 'audio/ogg' && oAna.headers.get('cache-control') === 'no-store' && oAna.buffer.equals(sOgg), oAna.status);
+    check('view-once: ana de novo = 410', (await raw('GET', `/service/Chat/Attachments(${sAttachmentId})/Content?mt=${sAnaMt}`)).status === 410);
+    check('view-once: navegacao Messages(id)/Attachment/Content de quem ja abriu = 410', (await raw('GET', `/service/Chat/Messages(${oView.body.ID})/Attachment/Content?mt=${sAnaMt}`)).status === 410);
+
+    const oMidAna = await http('GET', `/service/Chat/Messages?$filter=ID eq ${oView.body.ID}`, sAna);
+    check('view-once: ana ViewedByMe true e ViewCount null', oMidAna.body.value[0].ViewedByMe === true && oMidAna.body.value[0].ViewCount === null && oMidAna.body.value[0].IsExpired === false, oMidAna.body);
+    const oMidDavi = await http('GET', `/service/Chat/Messages(${oView.body.ID})?$select=ID,ViewedByMe,ViewCount,IsExpired`, sDavi);
+    check('view-once: remetente ViewCount 1 com $select antes de joao', oMidDavi.body.ViewCount === 1 && oMidDavi.body.ViewedByMe === true, oMidDavi.body);
+
+    const oJoao = await raw('GET', `/service/Chat/Attachments(${sAttachmentId})/Content?mt=${sJoaoMt}`);
+    check('view-once: ultimo destinatario (joao) GET = 200', oJoao.status === 200, oJoao.status);
+    await wait(400);
+    check('view-once: apos todos abrirem, GET de joao = 410', (await raw('GET', `/service/Chat/Attachments(${sAttachmentId})/Content?mt=${sJoaoMt}`)).status === 410);
+    check('view-once: conteudo apagado, GET de ana = 410', (await raw('GET', `/service/Chat/Attachments(${sAttachmentId})/Content?mt=${sAnaMt}`)).status === 410);
+    const oDone = await http('GET', `/service/Chat/Messages?$filter=ID eq ${oView.body.ID}`, sDavi);
+    check('view-once: remetente ViewCount 2 e IsExpired true', oDone.body.value[0].ViewCount === 2 && oDone.body.value[0].IsExpired === true, oDone.body);
+
+    const oInvalidText = await sendUpload(sDavi, { Conversation_ID: sSecretId, Upload_ID: oUpload.body.ID, Text: 'legenda', IsViewOnce: true });
+    check('view-once com legenda = 400', oInvalidText.status === 400, oInvalidText);
+    const oFile = await createUpload(sDavi, { Conversation_ID: GERAL, Kind: 'File', MimeType: 'application/pdf', FileName: 'vo.pdf', Size: 10 });
+    await raw('PUT', `/service/Chat/Uploads(${oFile.body.ID})/Content`, sDavi, Buffer.from('%PDF-1.4 vo'), { 'Content-Type': 'application/pdf' });
+    check('view-once com File = 400', (await sendUpload(sDavi, { Conversation_ID: GERAL, Upload_ID: oFile.body.ID, IsViewOnce: true })).status === 400);
+
+    await wait(300);
+    const oViewed = oDaviWs.events.filter((o) => o.type === 'message.viewed' && o.payload.MessageId === oView.body.ID);
+    check('remetente recebe message.viewed por visualizacao', oViewed.length === 2 && oViewed[0].payload.ConversationId === sSecretId && !!oViewed[0].payload.UserId, oDaviWs.events);
+    check('ana nao recebe message.viewed', !oAnaWs.events.some((o) => o.type === 'message.viewed'), oAnaWs.events);
+    oDaviWs.socket.close();
+}
+
 (async () => {
     const sDavi = await login('davi');
     const sAna = await login('ana@resenha.dev');
@@ -399,6 +491,8 @@ async function pdfThumbnailChecks(sAna) {
     await mediaChecks(sDavi, sAna, sJoao, oAnaWs);
     await securityChecks(sDavi, sAna, sJoao);
     await pdfThumbnailChecks(sAna);
+    await audioChecks(sDavi, sAna);
+    await viewOnceChecks(sDavi, sAna, sJoao, oAnaWs);
     oAnaWs.socket.close();
     oJoaoWs.socket.close();
     process.exit(process.exitCode || 0);

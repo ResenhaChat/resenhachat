@@ -12,6 +12,7 @@ import { oGroupRouteFactory } from './group';
 import { oMembershipRouteFactory } from './membership';
 import { oRoleRouteFactory } from './role';
 import { oMediaRouteFactory } from './media';
+import { oViewOnceRouteFactory } from './view-once';
 
 const makeMainRoute = (): MainRoute => {
 
@@ -27,6 +28,7 @@ const makeMainRoute = (): MainRoute => {
         oGroupRouteFactory,
         oMembershipRouteFactory,
         oRoleRouteFactory,
+        oViewOnceRouteFactory,
         oMediaRouteFactory
     ]);
 

@@ -7,3 +7,4 @@ export * from './conflict';
 export * from './too-many-requests';
 export * from './server-error';
 export * from './payload-too-large';
+export * from './gone';

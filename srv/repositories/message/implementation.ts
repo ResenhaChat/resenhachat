@@ -1,7 +1,7 @@
 import cds from '@sap/cds';
 import { Messages } from '@models/apps/dflc/resenha/entities';
 import { MessageModel } from '@/models/message';
-import { MessageRepository } from './protocols';
+import { MessageRepository, ViewOnceInfo } from './protocols';
 import { BaseRepositoryImplementation } from '../base/implementation';
 
 export class MessageRepositoryImplementation extends BaseRepositoryImplementation<MessageModel> implements MessageRepository {
@@ -20,6 +20,21 @@ export class MessageRepositoryImplementation extends BaseRepositoryImplementatio
         }
 
         await cds.run(INSERT.into(this.getEntity()).entries(Batch.map((oMessage) => oMessage.toEntityObject())));
+
+    }
+
+
+    public async findViewOnceInfo(Ids: string[]): Promise<ViewOnceInfo[]> {
+
+        if (!Ids.length) {
+            return [];
+        }
+
+        const oRows: ViewOnceInfo[] = await cds.run(
+            SELECT.from(this.getEntity()).columns('ID', 'Sender_ID').where({ ID: { in: Ids }, IsViewOnce: true })
+        );
+
+        return oRows;
 
     }
 

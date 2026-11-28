@@ -5,6 +5,7 @@ import { corsMiddleware } from './srv/middlewares/cors';
 import { mediaHeadersMiddleware } from './srv/middlewares/media-headers';
 import { JwtTokens } from './srv/infrastructure/JwtTokens';
 import { oRealtimeServerFactory } from './srv/factories/realtime/server';
+import { scheduleSweeps } from './srv/jobs/orphan-uploads';
 
 cds.on('bootstrap', (app) => {
 
@@ -14,6 +15,7 @@ cds.on('bootstrap', (app) => {
     app.use(corsMiddleware);
     app.use(mediaHeadersMiddleware);
     app.use('/auth', oAuthRouter);
+    scheduleSweeps();
 
 });
 

@@ -70,11 +70,15 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
                 return left(oUpload.value);
             }
 
+            if (Input.IsViewOnce && !oUpload.value?.AllowsViewOnce) {
+                return left(new ValidationError('error.viewOnceNotAllowed'));
+            }
+
             const oMessage = await this.store(sConversationId, UserId, Input, oUpload.value);
 
             if (oUpload.value) {
 
-                const oLinked = await this.Media.linkToMessage(oUpload.value.Id, oMessage.Id);
+                const oLinked = await this.Media.linkToMessage(oUpload.value.Id, oMessage.Id, oMessage.IsViewOnce);
 
                 if (oLinked.isLeft()) {
                     return left(oLinked.value);
@@ -95,6 +99,14 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
 
         if (this.isBlank(Input.Conversation_ID)) {
             return left(new ValidationError('error.conversationRequired'));
+        }
+
+        if (Input.IsViewOnce && !Input.Upload_ID) {
+            return left(new ValidationError('error.viewOnceNotAllowed'));
+        }
+
+        if (Input.IsViewOnce && this.textOf(Input)) {
+            return left(new ValidationError('error.viewOnceNoCaption'));
         }
 
         if (!Input.Upload_ID && this.isBlank(Input.Text)) {
@@ -150,7 +162,8 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
     private async store(ConversationId: string, UserId: string, Input: SendMessageInput, Upload: AttachmentModel | null): Promise<MessageModel> {
 
         const sText = this.textOf(Input);
-        const oLast = this.lastMessageOf(sText, Upload);
+        const bViewOnce = Input.IsViewOnce === true;
+        const oLast = this.lastMessageOf(sText, Upload, bViewOnce);
         const oNew = MessageModel.with({
             Id: this.generateUUID(),
             ConversationId,
@@ -158,7 +171,7 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
             Kind: Upload?.Kind ?? 'Text',
             Text: sText || undefined,
             ReplyToId: Input.ReplyTo_ID ?? undefined,
-            IsViewOnce: false
+            IsViewOnce: bViewOnce
         });
 
         await this.Repository.create(oNew);
@@ -174,13 +187,13 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
     }
 
 
-    private lastMessageOf(Text: string, Upload: AttachmentModel | null): LastMessage {
+    private lastMessageOf(Text: string, Upload: AttachmentModel | null, ViewOnce: boolean): LastMessage {
 
         if (!Upload) {
             return { Text: this.preview(Text) };
         }
 
-        const oPreview = Upload.previewFor(Text);
+        const oPreview = Upload.previewFor(Text, ViewOnce);
 
         return {
             Text: this.preview(Messages.text(oPreview.Key, SYSTEM_MESSAGE_LOCALE, oPreview.Args)),
