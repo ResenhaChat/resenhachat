@@ -134,6 +134,23 @@ service ChatService {
     @readonly
     @restrict: [{
         grant: 'READ',
+        where: 'exists Conversation.Members[User.ID = $user and (Role = ''Owner'' or Role = ''Admin'')]'
+    }]
+    entity GroupInvites  as
+        projection on entities.GroupInvites {
+            ID,
+            Conversation : redirected to Conversations,
+            ExpiresAt,
+            MaxUses,
+            UseCount,
+            RevokedAt,
+            LastUsedAt,
+            createdAt
+        };
+
+    @readonly
+    @restrict: [{
+        grant: 'READ',
         where: 'exists Conversation.Members[User.ID = $user]'
     }]
     entity Messages      as
@@ -213,6 +230,10 @@ service ChatService {
     action SetMemberRole(Conversation_ID: UUID, User_ID: UUID, Role: String(10));
     action LeaveConversation(Conversation_ID: UUID);
     action JoinChannel(Conversation_ID: UUID) returns Conversations;
+    action   CreateGroupInvite(Conversation_ID: UUID, ExpiresInHours: Integer, MaxUses: Integer) returns entities.GroupInviteCreated;
+    function PreviewGroupInvite(Token: String(100)) returns entities.GroupInvitePreview;
+    action   AcceptGroupInvite(Token: String(100)) returns Conversations;
+    action   RevokeGroupInvite(Invite_ID: UUID);
 
     function PushPublicKey() returns String(500);
     action   SubscribePush(Endpoint: String(500), P256dh: String(200), Auth: String(100), UserAgent: String(255));

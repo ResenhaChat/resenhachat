@@ -313,3 +313,41 @@ Authorization: Bearer {{token}}
 
 ### Foto de canal publico para quem nao e membro (so o stream Avatar)
 GET {{chat}}/PublicChannels(00000000-0000-4000-8000-000000000005)/Avatar?v=1&mt={{mt}}
+
+### Criar convite de grupo (Owner/Admin; ExpiresInHours e MaxUses opcionais)
+# @name createInvite
+POST {{chat}}/CreateGroupInvite
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "Conversation_ID": "00000000-0000-4000-8000-000000000002",
+    "ExpiresInHours": 24,
+    "MaxUses": 10
+}
+
+### Token e ID do convite criado acima
+@inviteToken = {{createInvite.response.body.Token}}
+@inviteId = {{createInvite.response.body.ID}}
+
+### Previsualizar convite (sem precisar ser membro; Invalido se nao for grupo)
+GET {{chat}}/PreviewGroupInvite(Token='{{inviteToken}}')
+Authorization: Bearer {{token}}
+
+### Aceitar convite (entra no grupo; Token do convite criado acima)
+POST {{chat}}/AcceptGroupInvite
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "Token": "{{inviteToken}}"
+}
+
+### Revogar convite (Owner/Admin)
+POST {{chat}}/RevokeGroupInvite
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "Invite_ID": "{{inviteId}}"
+}

@@ -43,3 +43,14 @@ entity ConversationMembers : cuid {
     IsPinned     : Boolean default false;
     IsArchived   : Boolean default false;
 }
+
+@assert.unique: { Token: [TokenHash] }
+entity GroupInvites : cuid, managed {
+    Conversation : Association to Conversations @mandatory;
+    TokenHash    : String(64) @mandatory;
+    ExpiresAt    : Timestamp @mandatory;
+    MaxUses      : Integer default 0;
+    UseCount     : Integer default 0;
+    RevokedAt    : Timestamp;
+    LastUsedAt   : Timestamp;
+}

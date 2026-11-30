@@ -10,6 +10,7 @@ import { oListingRouteFactory } from './listing';
 import { oDirectRouteFactory } from './direct';
 import { oGroupRouteFactory } from './group';
 import { oMembershipRouteFactory } from './membership';
+import { oInviteRouteFactory } from './invite';
 import { oRoleRouteFactory } from './role';
 import { oMediaRouteFactory } from './media';
 import { oViewOnceRouteFactory } from './view-once';
@@ -27,6 +28,7 @@ const makeMainRoute = (): MainRoute => {
         oDirectRouteFactory,
         oGroupRouteFactory,
         oMembershipRouteFactory,
+        oInviteRouteFactory,
         oRoleRouteFactory,
         oViewOnceRouteFactory,
         oMediaRouteFactory

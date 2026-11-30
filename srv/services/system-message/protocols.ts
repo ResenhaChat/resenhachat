@@ -7,6 +7,7 @@ export type SystemMessageKey =
     | 'system.memberRemoved'
     | 'system.memberLeft'
     | 'system.channelJoined'
+    | 'system.inviteJoined'
     | 'system.becameAdmin'
     | 'system.leftAdmin'
     | 'system.becameOwner'

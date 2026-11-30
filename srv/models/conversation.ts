@@ -61,6 +61,8 @@ export class ConversationModel extends BaseModel {
 
     public get DirectKey() { return this.properties.DirectKey; }
 
+    public get AvatarMimeType() { return this.properties.AvatarMimeType; }
+
     public get AvatarVersion(): number { return this.properties.AvatarVersion ?? 0; }
 
     public get LastMessageKey() { return this.properties.LastMessageKey; }
