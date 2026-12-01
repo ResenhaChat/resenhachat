@@ -38,6 +38,20 @@ export class MessageRepositoryImplementation extends BaseRepositoryImplementatio
     }
 
 
+    /** Remetentes (exceto ExcludeUserId) de mensagens visíveis enviadas depois de Since: quem deve ser avisado da entrega. */
+    public async findSenderIdsSince(ConversationId: string, Since: string, ExcludeUserId: string): Promise<string[]> {
+
+        const oRows: { Sender_ID: string }[] = await cds.run(
+            SELECT.from(this.getEntity())
+                .columns('Sender_ID')
+                .where({ Conversation_ID: ConversationId, createdAt: { '>': Since }, Sender_ID: { '!=': ExcludeUserId }, Kind: { '!=': 'System' }, DeletedAt: null })
+        );
+
+        return [...new Set(oRows.map((oRow) => oRow.Sender_ID))];
+
+    }
+
+
     public async findAccessStates(Ids: string[]): Promise<MessageModel[]> {
 
         if (!Ids.length) {

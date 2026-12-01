@@ -2,6 +2,7 @@ import { MessageService } from '@/services/message';
 import { MessageServiceImplementation } from '@/services/message/implementation';
 import { oAttachmentRepositoryFactory } from '../repositories/attachment';
 import { oMessageRepositoryFactory } from '../repositories/message';
+import { oMessageReactionRepositoryFactory } from '../repositories/message-reaction';
 import { oMessageViewRepositoryFactory } from '../repositories/message-view';
 import { oConversationRepositoryFactory } from '../repositories/conversation';
 import { oConversationMemberRepositoryFactory } from '../repositories/conversation-member';
@@ -9,6 +10,7 @@ import { oRealtimeHubFactory } from '../realtime/hub';
 import { oAccessServiceFactory } from './access';
 import { oMediaServiceFactory } from './media';
 import { oPushServiceFactory } from './push';
+import { oReceiptServiceFactory } from './receipt';
 
 const makeMessageService = (): MessageService => {
 
@@ -21,7 +23,9 @@ const makeMessageService = (): MessageService => {
         oMediaServiceFactory,
         oAccessServiceFactory,
         oAttachmentRepositoryFactory,
-        oMessageViewRepositoryFactory
+        oMessageViewRepositoryFactory,
+        oMessageReactionRepositoryFactory,
+        oReceiptServiceFactory
     );
 
 };

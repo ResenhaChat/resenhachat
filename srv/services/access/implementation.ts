@@ -4,8 +4,9 @@ import { UUID_PATTERN } from '@/constants/ids';
 import { ConversationModel } from '@/models/conversation';
 import { ConversationMemberRepository } from '@/repositories/conversation-member';
 import { ConversationRepository } from '@/repositories/conversation';
+import { MessageRepository } from '@/repositories/message';
 import { UserRepository } from '@/repositories/user';
-import { AccessService, ConversationAccess } from './protocols';
+import { AccessService, ConversationAccess, MemberMessage } from './protocols';
 import { BaseServiceImplementation } from '../base/implementation';
 
 export class AccessServiceImplementation extends BaseServiceImplementation<ConversationModel> implements AccessService {
@@ -13,7 +14,8 @@ export class AccessServiceImplementation extends BaseServiceImplementation<Conve
     constructor(
         private readonly Conversations: ConversationRepository,
         private readonly Members: ConversationMemberRepository,
-        private readonly Users: UserRepository
+        private readonly Users: UserRepository,
+        private readonly Messages: MessageRepository
     ) {
 
         super();
@@ -53,6 +55,21 @@ export class AccessServiceImplementation extends BaseServiceImplementation<Conve
         }
 
         return right({ Conversation: oConversation.value, Actor: oActor });
+
+    }
+
+
+    /** Mensagem de uma conversa de que o usuário participa; para quem não participa vale 404 (não revela que existe). */
+    public async requireMemberMessage(UserId: string, MessageId?: string): Promise<Either<AbstractError, MemberMessage>> {
+
+        const oMessage = this.isBlank(MessageId) ? null : await this.Messages.findById(MessageId as string);
+        const oActor = oMessage ? await this.Members.findMembership(oMessage.ConversationId, UserId) : null;
+
+        if (!oMessage || !oActor) {
+            return left(new NotFoundError('error.messageNotFound'));
+        }
+
+        return right({ Message: oMessage, Actor: oActor });
 
     }
 

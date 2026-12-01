@@ -398,3 +398,35 @@ Content-Type: application/json
 {
     "Invite_ID": "{{inviteId}}"
 }
+
+### Reagir com emoji (uma reacao por pessoa; outro emoji troca; Emoji vazio remove a minha; so um emoji, ate 16 caracteres; System e apagada nao)
+POST {{chat}}/SetReaction
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "Message_ID": "b0000000-0000-4000-8000-000000000001",
+    "Emoji": "👍"
+}
+
+### Remover a minha reacao (Emoji vazio)
+POST {{chat}}/SetReaction
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "Message_ID": "b0000000-0000-4000-8000-000000000001",
+    "Emoji": ""
+}
+
+### Contagem por emoji da mensagem e a minha reacao (MyReaction; ReceiptStatus so nas minhas mensagens)
+GET {{chat}}/Messages?$filter=ID eq b0000000-0000-4000-8000-000000000001&$select=ID,MyReaction,ReceiptStatus&$expand=ReactionCounts($orderby=Count desc)
+Authorization: Bearer {{token}}
+
+### Quem reagiu, com o nome (so para membros da conversa)
+GET {{chat}}/Reactions?$filter=Message_ID eq b0000000-0000-4000-8000-000000000001&$expand=User($select=ID,DisplayName)
+Authorization: Bearer {{token}}
+
+### Leitura e entrega de uma mensagem (so quem enviou; em canal so contagens, Items vazio)
+GET {{chat}}/MessageReceipts(Message_ID=b0000000-0000-4000-8000-000000000001)
+Authorization: Bearer {{token}}

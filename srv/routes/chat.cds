@@ -109,7 +109,6 @@ service ChatService {
             User : redirected to People,
             Role @readonly,
             JoinedAt @readonly,
-            LastReadAt @readonly,
             MutedUntil,
             IsPinned,
             IsArchived,
@@ -162,16 +161,45 @@ service ChatService {
             Sender       : redirected to People,
             ReplyTo      : redirected to Messages,
             Attachment   : redirected to Attachments,
+            ReactionCounts : redirected to ReactionCounts,
             virtual ViewedByMe : Boolean,
             virtual ViewCount  : Integer,
             virtual IsExpired  : Boolean,
             virtual CanEdit    : Boolean,
-            virtual CanDelete  : Boolean
+            virtual CanDelete  : Boolean,
+            virtual MyReaction : String(16),
+            virtual ReceiptStatus : String(10)
         } excluding {
             Reactions,
             Views,
             SystemKey,
             SystemArgs
+        };
+
+    @readonly
+    @restrict: [{
+        grant: 'READ',
+        where: 'Message_ID in (select m.ID from apps.dflc.resenha.entities.Messages as m where exists m.Conversation.Members[User.ID = $user])'
+    }]
+    entity ReactionCounts as
+        projection on entities.MessageReactionCounts {
+            Message_ID,
+            Emoji,
+            Count
+        };
+
+    /** Quem reagiu, com o nome de quem reagiu; a contagem por emoji está em ReactionCounts. */
+    @readonly
+    @restrict: [{
+        grant: 'READ',
+        where: 'Message_ID in (select m.ID from apps.dflc.resenha.entities.Messages as m where exists m.Conversation.Members[User.ID = $user])'
+    }]
+    entity Reactions as
+        projection on entities.MessageReactions {
+            ID,
+            Emoji,
+            Message.ID as Message_ID,
+            User : redirected to People
         };
 
     /** Uploads ainda não enviados: só o dono lê e grava os streams Content e Thumbnail. */
@@ -229,6 +257,8 @@ service ChatService {
     action EditMessage(Message_ID: UUID, Text: String(4000)) returns Messages;
     action DeleteMessage(Message_ID: UUID) returns Messages;
     action ForwardMessage(Message_ID: UUID, ConversationIds: many UUID) returns Integer;
+    action SetReaction(Message_ID: UUID, Emoji: String(16)) returns Messages;
+    function MessageReceipts(Message_ID: UUID) returns entities.MessageReceiptsResult;
     action MarkAsRead(Conversation_ID: UUID);
     action StartDirect(User_ID: UUID) returns Conversations;
     action CreateConversation(Kind: String(10), Name: String(80), Description: String(500), MemberIds: many UUID, IsPublic: Boolean, OnlyAdminsCanPost: Boolean) returns Conversations;

@@ -14,6 +14,7 @@ import {
 } from '@/constants/realtime';
 import { JwtTokens, VerifiedToken } from '@/infrastructure/JwtTokens';
 import { PresenceService } from '@/services/presence';
+import { ReceiptService } from '@/services/receipt';
 import { ChatActivity, ClientEvent } from '../events';
 import { RealtimeHub } from '../hub';
 import { RealtimeServer } from './protocols';
@@ -31,7 +32,8 @@ export class RealtimeServerImplementation implements RealtimeServer {
 
     constructor(
         private readonly Hub: RealtimeHub,
-        private readonly Presence: PresenceService
+        private readonly Presence: PresenceService,
+        private readonly Receipts: ReceiptService
     ) { }
 
 
@@ -83,6 +85,8 @@ export class RealtimeServerImplementation implements RealtimeServer {
         if (bFirst) {
             this.Hub.broadcast({ type: 'presence.changed', payload: { UserId: Session.UserId, IsOnline: true, LastSeenAt: null } });
         }
+
+        this.Receipts.deliverOnConnect(Session.UserId).catch((oError: unknown) => this.log.error(oError));
 
     }
 

@@ -65,6 +65,8 @@ export class ConversationModel extends BaseModel {
 
     public get AvatarVersion(): number { return this.properties.AvatarVersion ?? 0; }
 
+    public get LastMessageAt(): string | undefined { return this.properties.LastMessageAt; }
+
     public get LastMessageKey() { return this.properties.LastMessageKey; }
 
     public get LastMessageArgs() { return this.properties.LastMessageArgs; }

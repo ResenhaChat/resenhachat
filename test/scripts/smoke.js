@@ -698,6 +698,187 @@ async function forwardRateChecks(sMaria) {
 
 }
 
+const reactSet = (sToken, Body) => http('POST', '/service/Chat/SetReaction', sToken, Body);
+
+const countsOf = async (sToken, sMessageId) => (await http('GET', `/service/Chat/ReactionCounts?$filter=Message_ID eq ${sMessageId}`, sToken)).body.value;
+
+const countOf = (aCounts, sEmoji) => aCounts.find((oCount) => oCount.Emoji === sEmoji)?.Count ?? 0;
+
+const reactedEvents = (oWs, sMessageId) => oWs.events.filter((oEvent) => oEvent.type === 'message.reacted' && oEvent.payload.MessageId === sMessageId);
+
+const deliveredEvents = (oWs, sConversationId) => oWs.events.filter((oEvent) => oEvent.type === 'conversation.delivered' && oEvent.payload.ConversationId === sConversationId);
+
+const receiptsOf = (sToken, sMessageId) => http('GET', `/service/Chat/MessageReceipts(Message_ID=${sMessageId})`, sToken);
+
+const statusOf = async (sToken, sMessageId) => messageOf(await http('GET', `/service/Chat/Messages?$filter=ID eq ${sMessageId}&$select=ID,ReceiptStatus`, sToken))?.ReceiptStatus;
+
+async function reactionChecks(sDavi, sAna, sJoao, sMaria) {
+
+    const oDaviWs = await connect(sDavi);
+    const oAnaWs = await connect(sAna);
+    const oMariaWs = await connect(sMaria);
+    const sGroupId = (await http('POST', '/service/Chat/CreateConversation', sDavi, { Kind: 'Group', Name: 'Reacoes', MemberIds: [ANA, JOAO] })).body.ID;
+    const sSystemId = messageOf(await http('GET', `/service/Chat/Messages?$filter=Conversation_ID eq ${sGroupId} and Kind eq 'System'&$select=ID`, sDavi))?.ID;
+    const sMessageId = (await sendMessage(sDavi, { Conversation_ID: sGroupId, Text: 'Reagir a isto' })).body.ID;
+
+    const oFirst = await reactSet(sAna, { Message_ID: sMessageId, Emoji: '👍' });
+    check('reagir 👍 = 200 com MyReaction 👍', oFirst.status === 200 && oFirst.body.MyReaction === '👍', oFirst.body);
+    await wait(250);
+    check('WS message.reacted chega a membros (davi e ana)', reactedEvents(oDaviWs, sMessageId).length === 1 && reactedEvents(oAnaWs, sMessageId).length === 1);
+    check('WS message.reacted nao vai a quem nao e membro', reactedEvents(oMariaWs, sMessageId).length === 0);
+
+    const iAfterAdd = reactedEvents(oDaviWs, sMessageId).length;
+
+    await reactSet(sAna, { Message_ID: sMessageId, Emoji: '👍' });
+    await wait(250);
+    check('repetir a mesma reacao nao publica de novo', reactedEvents(oDaviWs, sMessageId).length === iAfterAdd);
+
+    const oSwap = await reactSet(sAna, { Message_ID: sMessageId, Emoji: '❤️' });
+    check('trocar por ❤️ substitui (MyReaction ❤️)', oSwap.body.MyReaction === '❤️', oSwap.body);
+    const aAfterSwap = await countsOf(sDavi, sMessageId);
+    check('troca: ❤️ = 1 e 👍 some', countOf(aAfterSwap, '❤️') === 1 && countOf(aAfterSwap, '👍') === 0, aAfterSwap);
+
+    const oRemove = await reactSet(sAna, { Message_ID: sMessageId, Emoji: '' });
+    check('emoji vazio remove a minha (MyReaction null)', oRemove.status === 200 && oRemove.body.MyReaction === null, oRemove.body);
+    check('remover zera a contagem', (await countsOf(sDavi, sMessageId)).length === 0);
+
+    await reactSet(sAna, { Message_ID: sMessageId, Emoji: '👍' });
+    await reactSet(sDavi, { Message_ID: sMessageId, Emoji: '👍' });
+    const aCounts = await countsOf(sDavi, sMessageId);
+    check('duas pessoas no 👍 = Count 2', countOf(aCounts, '👍') === 2, aCounts);
+
+    const oList = await http('GET', `/service/Chat/Reactions?$filter=Message_ID eq ${sMessageId}&$expand=User`, sDavi);
+    check('Reactions lista quem reagiu, com nome', oList.body.value.length === 2 && oList.body.value.every((oRow) => !!oRow.User.DisplayName), oList.body);
+
+    for (const sBad of ['ab', '👍👍', '<b>']) {
+        check(`emoji invalido "${sBad}" = 400`, (await reactSet(sDavi, { Message_ID: sMessageId, Emoji: sBad })).status === 400);
+    }
+
+    check('reagir a mensagem de sistema = 400', (await reactSet(sDavi, { Message_ID: sSystemId, Emoji: '👍' })).status === 400);
+    check('nao membro reage = 404', (await reactSet(sMaria, { Message_ID: sMessageId, Emoji: '👍' })).status === 404);
+    check('nao membro nao le Reactions', (await http('GET', `/service/Chat/Reactions?$filter=Message_ID eq ${sMessageId}`, sMaria)).body.value.length === 0);
+    check('nao membro nao le ReactionCounts', (await countsOf(sMaria, sMessageId)).length === 0);
+
+    const sDeletedId = (await sendMessage(sDavi, { Conversation_ID: sGroupId, Text: 'Apagada com reacao' })).body.ID;
+
+    await reactSet(sJoao, { Message_ID: sDeletedId, Emoji: '👍' });
+    check('apagar mensagem com reacao = 200', (await deleteMessage(sDavi, sDeletedId)).status === 200);
+    check('apagar zera ReactionCounts', (await countsOf(sDavi, sDeletedId)).length === 0);
+    check('reagir a mensagem apagada = 400', (await reactSet(sAna, { Message_ID: sDeletedId, Emoji: '👍' })).status === 400);
+    check('Reactions de mensagem apagada vazio', (await http('GET', `/service/Chat/Reactions?$filter=Message_ID eq ${sDeletedId}`, sJoao)).body.value.length === 0);
+
+    const sChannelId = (await http('POST', '/service/Chat/CreateConversation', sDavi, { Kind: 'Channel', Name: 'Canal so admins', IsPublic: false, OnlyAdminsCanPost: true, MemberIds: [ANA] })).body.ID;
+    const sChannelMessageId = (await sendMessage(sDavi, { Conversation_ID: sChannelId, Text: 'So admins postam' })).body.ID;
+
+    check('canal so-admins: membro comum reage (200)', (await reactSet(sAna, { Message_ID: sChannelMessageId, Emoji: '🔥' })).status === 200);
+
+    const sRateId = (await sendMessage(sDavi, { Conversation_ID: GERAL, Text: 'Rajada de reacoes' })).body.ID;
+    const aStatus = [];
+
+    for (let iCall = 0; iCall < 61; iCall += 1) {
+        aStatus.push((await reactSet(sMaria, { Message_ID: sRateId, Emoji: '👍' })).status);
+    }
+
+    check('61a tentativa da maria no minuto = 429 (a do nao-membro ja conta: 59 passam nesta rajada)', aStatus.indexOf(429) === 59 && aStatus.slice(0, 59).every((iStatus) => iStatus === 200), aStatus);
+
+    oDaviWs.socket.close();
+    oAnaWs.socket.close();
+    oMariaWs.socket.close();
+
+}
+
+
+async function receiptChecks(sDavi, sAna, sJoao, sMaria) {
+
+    const sMariaId = messageOf(await http('GET', "/service/Chat/People?$filter=Username eq 'maria'&$select=ID", sDavi))?.ID;
+    const oAnaWs = await connect(sAna);
+
+    await wait(300);
+
+    const oDaviWs = await connect(sDavi);
+    const oJoaoWs = await connect(sJoao);
+    const sDirectId = (await http('POST', '/service/Chat/StartDirect', sDavi, { User_ID: ANA })).body.ID;
+
+    await wait(300);
+
+    const iDirectMark = oDaviWs.events.length;
+    const sDirectMessageId = (await sendMessage(sDavi, { Conversation_ID: sDirectId, Text: 'Recibos no Direct' })).body.ID;
+
+    await wait(400);
+    check('Direct: ana com WS = Delivered', (await statusOf(sDavi, sDirectMessageId)) === 'Delivered');
+    const aDirectDelivered = oDaviWs.events.slice(iDirectMark).filter((oEvent) => oEvent.type === 'conversation.delivered' && oEvent.payload.ConversationId === sDirectId);
+    check('conversation.delivered so ao remetente, com UserIds [ana]', aDirectDelivered.length === 1 && aDirectDelivered[0].payload.UserIds.length === 1 && aDirectDelivered[0].payload.UserIds[0] === ANA, aDirectDelivered);
+
+    await http('POST', '/service/Chat/MarkAsRead', sAna, { Conversation_ID: sDirectId });
+    await wait(300);
+    check('Direct: Read depois da leitura de ana', (await statusOf(sDavi, sDirectMessageId)) === 'Read');
+    check('davi recebe conversation.read de ana', oDaviWs.events.some((oEvent) => oEvent.type === 'conversation.read' && oEvent.payload.ConversationId === sDirectId && oEvent.payload.UserId === ANA));
+    check('MessageReceipts por quem nao enviou = 403', (await receiptsOf(sAna, sDirectMessageId)).status === 403);
+
+    oAnaWs.socket.close();
+    const oAnaAgain = await connect(sAna);
+
+    await wait(300);
+    check('Read nao recua ao reconectar ana', (await statusOf(sDavi, sDirectMessageId)) === 'Read');
+
+    const sGroupId = (await http('POST', '/service/Chat/CreateConversation', sDavi, { Kind: 'Group', Name: 'Recibos', MemberIds: [ANA, JOAO] })).body.ID;
+
+    oJoaoWs.socket.close();
+    await wait(300);
+
+    const sGroupMessageId = (await sendMessage(sDavi, { Conversation_ID: sGroupId, Text: 'Grupo com joao offline' })).body.ID;
+
+    await wait(400);
+    check('grupo: ana online e joao offline = Sent', (await statusOf(sDavi, sGroupMessageId)) === 'Sent');
+
+    const iGroupMark = oDaviWs.events.length;
+    const oJoaoBack = await connect(sJoao);
+
+    await wait(400);
+    check('joao conecta: grupo = Delivered', (await statusOf(sDavi, sGroupMessageId)) === 'Delivered');
+    check('remetente recebe conversation.delivered de joao no grupo', oDaviWs.events.slice(iGroupMark).some((oEvent) => oEvent.type === 'conversation.delivered' && oEvent.payload.ConversationId === sGroupId && oEvent.payload.UserIds.includes(JOAO)));
+    check('ana (membro que nao enviou) nao recebe conversation.delivered', deliveredEvents(oAnaAgain, sGroupId).length === 0);
+    check('joao nao recebe conversation.delivered do proprio catch-up', deliveredEvents(oJoaoBack, sGroupId).length === 0);
+
+    await http('POST', '/service/Chat/MarkAsRead', sAna, { Conversation_ID: sGroupId });
+    await wait(250);
+    check('so ana leu: grupo continua Delivered', (await statusOf(sDavi, sGroupMessageId)) === 'Delivered');
+    await http('POST', '/service/Chat/MarkAsRead', sJoao, { Conversation_ID: sGroupId });
+    await wait(250);
+    check('todos leram: grupo = Read', (await statusOf(sDavi, sGroupMessageId)) === 'Read');
+
+    const oGroupReceipts = await receiptsOf(sDavi, sGroupMessageId);
+    check('MessageReceipts do grupo: Total 2, Read 2, 2 itens com nome', oGroupReceipts.body.Total === 2 && oGroupReceipts.body.ReadCount === 2 && oGroupReceipts.body.Items.length === 2 && oGroupReceipts.body.Items.every((oItem) => !!oItem.DisplayName && !!oItem.ReadAt), oGroupReceipts.body);
+    check('nao membro (maria) = 404 em MessageReceipts', (await receiptsOf(sMaria, sGroupMessageId)).status === 404);
+
+    await http('POST', '/service/Chat/AddMembers', sDavi, { Conversation_ID: sGroupId, UserIds: [sMariaId] });
+    const oAfterJoin = await receiptsOf(sDavi, sGroupMessageId);
+    check('quem entrou depois fica fora do Total (continua 2)', oAfterJoin.body.Total === 2, oAfterJoin.body);
+
+    const sChannelId = (await http('POST', '/service/Chat/CreateConversation', sDavi, { Kind: 'Channel', Name: 'Recibos canal', IsPublic: true, OnlyAdminsCanPost: false, MemberIds: [ANA] })).body.ID;
+    const sChannelMessageId = (await sendMessage(sDavi, { Conversation_ID: sChannelId, Text: 'Canal com contagem' })).body.ID;
+    const oChannelReceipts = await receiptsOf(sDavi, sChannelMessageId);
+
+    check('canal: so contagens (Items vazio, Total 1)', oChannelReceipts.body.Total === 1 && oChannelReceipts.body.Items.length === 0, oChannelReceipts.body);
+
+    const sSystemId = messageOf(await http('GET', `/service/Chat/Messages?$filter=Conversation_ID eq ${sGroupId} and Kind eq 'System'&$select=ID`, sDavi))?.ID;
+
+    check('MessageReceipts de mensagem de sistema = 400', (await receiptsOf(sDavi, sSystemId)).status === 400);
+
+    const sGoneId = (await sendMessage(sDavi, { Conversation_ID: sGroupId, Text: 'Vai ser apagada' })).body.ID;
+
+    await deleteMessage(sDavi, sGoneId);
+    check('MessageReceipts de mensagem apagada = 400', (await receiptsOf(sDavi, sGoneId)).status === 400);
+
+    const oMembers = await http('GET', `/service/Chat/Members?$filter=Conversation_ID eq ${sGroupId}&$top=1`, sDavi);
+    check('Members nao expoe LastReadAt nem LastDeliveredAt', oMembers.body.value.length === 1 && !('LastReadAt' in oMembers.body.value[0]) && !('LastDeliveredAt' in oMembers.body.value[0]), oMembers.body);
+
+    oDaviWs.socket.close();
+    oAnaAgain.socket.close();
+    oJoaoBack.socket.close();
+
+}
+
 (async () => {
     const sDavi = await login('davi');
     const sAna = await login('ana@resenha.dev');
@@ -866,7 +1047,11 @@ async function forwardRateChecks(sMaria) {
     await videoForwardChecks(sDavi, oDeleteRefs.sGroupId);
     await moderationChecks(sDavi, sAna, sJoao);
     await forwardRateChecks(oReg.body.AccessToken);
+    // Recibos dependem de quem está online: os sockets do fluxo principal fecham antes.
     oAnaWs.socket.close();
     oJoaoWs.socket.close();
+    await wait(300);
+    await reactionChecks(sDavi, sAna, sJoao, oReg.body.AccessToken);
+    await receiptChecks(sDavi, sAna, sJoao, oReg.body.AccessToken);
     process.exit(process.exitCode || 0);
 })().catch((oError) => { console.error(oError); process.exit(1); });

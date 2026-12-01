@@ -24,6 +24,8 @@ entity Messages : cuid, managed {
                        on Attachment.Message = $self;
     Reactions    : Composition of many MessageReactions
                        on Reactions.Message = $self;
+    ReactionCounts : Association to many MessageReactionCounts
+                         on ReactionCounts.Message_ID = $self.ID;
     Views        : Composition of many MessageViews
                        on Views.Message = $self;
 }
@@ -57,6 +59,16 @@ entity MessageReactions : cuid {
     User    : Association to Users @mandatory;
     Emoji   : String(16) @mandatory;
 }
+
+/**
+ * Contagem por emoji de cada mensagem; expõe só o agregado, nunca quem reagiu (isso vem de MessageReactions).
+ */
+entity MessageReactionCounts as select from MessageReactions {
+    key Message.ID as Message_ID : UUID,
+    key Emoji,
+    count(*) as Count : Integer,
+    Message : Association to Messages on Message.ID = Message_ID
+} group by Message.ID, Emoji;
 
 @assert.unique: {View: [
     Message,

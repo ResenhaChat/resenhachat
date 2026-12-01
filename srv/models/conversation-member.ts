@@ -9,6 +9,7 @@ export type ConversationMemberProperties = {
     Role: string;
     JoinedAt?: string;
     LastReadAt?: string;
+    LastDeliveredAt?: string;
 };
 
 export class ConversationMemberModel extends BaseModel {
@@ -31,7 +32,8 @@ export class ConversationMemberModel extends BaseModel {
             UserId: Member.User_ID as string,
             Role: Member.Role as string,
             JoinedAt: Member.JoinedAt ?? undefined,
-            LastReadAt: Member.LastReadAt ?? undefined
+            LastReadAt: Member.LastReadAt ?? undefined,
+            LastDeliveredAt: Member.LastDeliveredAt ?? undefined
         }));
 
     }
@@ -45,6 +47,10 @@ export class ConversationMemberModel extends BaseModel {
     public get Role() { return this.properties.Role; }
 
     public get JoinedAt() { return this.properties.JoinedAt ?? ''; }
+
+    public get LastReadAt(): string | undefined { return this.properties.LastReadAt; }
+
+    public get LastDeliveredAt(): string | undefined { return this.properties.LastDeliveredAt; }
 
     public get IsOwner() { return this.properties.Role === MEMBER_ROLES.Owner; }
 

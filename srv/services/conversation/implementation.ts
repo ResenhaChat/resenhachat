@@ -37,9 +37,11 @@ export class ConversationServiceImplementation extends BaseServiceImplementation
             const sReadAt = new Date().toISOString();
 
             await this.Members.markRead(sConversationId, UserId, sReadAt);
+            await this.Members.markDelivered(sConversationId, [UserId], sReadAt);
 
             const aUserIds = await this.Members.findUserIds(sConversationId);
 
+            // Leitura vai a todos os membros por enquanto; a fase 5 (ReadReceipts) restringe quem vê a leitura.
             Request.on('succeeded', () => this.Hub.publish(aUserIds, {
                 type: 'conversation.read',
                 payload: { ConversationId: sConversationId, UserId, LastReadAt: sReadAt }

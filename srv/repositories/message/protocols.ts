@@ -7,4 +7,5 @@ export interface MessageRepository extends BaseRepository<MessageModel> {
     findAccessStates(Ids: string[]): Promise<MessageModel[]>;
     updateText(Id: string, Text: string | null, EditedAt: string): Promise<void>;
     markDeleted(Id: string, DeletedAt: string): Promise<void>;
+    findSenderIdsSince(ConversationId: string, Since: string, ExcludeUserId: string): Promise<string[]>;
 }

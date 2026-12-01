@@ -8,3 +8,8 @@ export const FORWARD_LIMITS = {
     maxTargets: 5,
     maxPerMinute: 10
 } as const;
+
+export const REACTION_LIMITS = {
+    maxEmojiLength: 16,
+    maxPerMinute: 60
+} as const;

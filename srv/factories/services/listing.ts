@@ -4,8 +4,10 @@ import { oAttachmentRepositoryFactory } from '../repositories/attachment';
 import { oConversationRepositoryFactory } from '../repositories/conversation';
 import { oConversationMemberRepositoryFactory } from '../repositories/conversation-member';
 import { oMessageRepositoryFactory } from '../repositories/message';
+import { oMessageReactionRepositoryFactory } from '../repositories/message-reaction';
 import { oMessageViewRepositoryFactory } from '../repositories/message-view';
 import { oUserRepositoryFactory } from '../repositories/user';
+import { oReceiptServiceFactory } from './receipt';
 
 const makeListingService = (): ListingService => {
 
@@ -15,7 +17,9 @@ const makeListingService = (): ListingService => {
         oUserRepositoryFactory,
         oMessageRepositoryFactory,
         oMessageViewRepositoryFactory,
-        oAttachmentRepositoryFactory
+        oAttachmentRepositoryFactory,
+        oMessageReactionRepositoryFactory,
+        oReceiptServiceFactory
     );
 
 };

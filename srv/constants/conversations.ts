@@ -17,3 +17,5 @@ export const CONVERSATION_LIMITS = {
 export const DIRECT_KEY_SEPARATOR = '_';
 
 export const SYSTEM_MESSAGE_LOCALE = 'pt';
+
+export const CHANNEL_KIND = 'Channel';

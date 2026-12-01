@@ -39,6 +39,7 @@ entity ConversationMembers : cuid {
     Role         : MemberRole default 'Member';
     JoinedAt     : Timestamp @cds.on.insert: $now;
     LastReadAt   : Timestamp;
+    LastDeliveredAt : Timestamp;
     MutedUntil   : Timestamp;
     IsPinned     : Boolean default false;
     IsArchived   : Boolean default false;

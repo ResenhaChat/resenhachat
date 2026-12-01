@@ -1,7 +1,7 @@
 import { Request } from '@sap/cds';
 import { Either, left, right } from '@sweet-monads/either';
 import { Message } from '@models/ChatService';
-import { AbstractError, NotFoundError, PermissionDenied, TooManyRequestsError, ValidationError } from '@/errors';
+import { AbstractError, PermissionDenied, TooManyRequestsError, ValidationError } from '@/errors';
 import { LAST_MESSAGE_PREVIEW_LENGTH, SYSTEM_MESSAGE_LOCALE } from '@/constants/conversations';
 import { EDIT_WINDOW_MINUTES, FORWARD_LIMITS } from '@/constants/message-limits';
 import { Messages } from '@/infrastructure/Messages';
@@ -15,12 +15,14 @@ import { AttachmentRepository, AttachmentSource } from '@/repositories/attachmen
 import { ConversationMemberRepository } from '@/repositories/conversation-member';
 import { ConversationRepository } from '@/repositories/conversation';
 import { MessageRepository } from '@/repositories/message';
+import { MessageReactionRepository } from '@/repositories/message-reaction';
 import { MessageViewRepository } from '@/repositories/message-view';
 import { RealtimeEvent } from '@/realtime/events';
 import { RealtimeHub } from '@/realtime/hub';
 import { AccessService } from '@/services/access';
 import { MediaService } from '@/services/media';
 import { PushService } from '@/services/push';
+import { ReceiptService } from '@/services/receipt';
 import { DeleteMessageInput, EditMessageInput, ForwardMessageInput, MessageService, SendMessageInput } from './protocols';
 import { BaseServiceImplementation } from '../base/implementation';
 
@@ -28,11 +30,6 @@ type LastMessage = {
     Text: string;
     Key?: string;
     Args?: string;
-};
-
-type MemberMessage = {
-    Message: MessageModel;
-    Actor: ConversationMemberModel;
 };
 
 type MessageDraft = {
@@ -63,7 +60,9 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
         private readonly Media: MediaService,
         private readonly Access: AccessService,
         private readonly Attachments: AttachmentRepository,
-        private readonly Views: MessageViewRepository
+        private readonly Views: MessageViewRepository,
+        private readonly Reactions: MessageReactionRepository,
+        private readonly Receipts: ReceiptService
     ) {
 
         super();
@@ -160,7 +159,7 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
 
         return this.execute(async () => {
 
-            const oFound = await this.findMemberMessage(UserId, Input.Message_ID);
+            const oFound = await this.Access.requireMemberMessage(UserId, Input.Message_ID);
 
             if (oFound.isLeft()) {
                 return left(oFound.value);
@@ -305,23 +304,9 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
     }
 
 
-    private async findMemberMessage(UserId: string, MessageId?: string): Promise<Either<AbstractError, MemberMessage>> {
-
-        const oMessage = this.isBlank(MessageId) ? null : await this.Repository.findById(MessageId as string);
-        const oActor = oMessage ? await this.Members.findMembership(oMessage.ConversationId, UserId) : null;
-
-        if (!oMessage || !oActor) {
-            return left(new NotFoundError('error.messageNotFound'));
-        }
-
-        return right({ Message: oMessage, Actor: oActor });
-
-    }
-
-
     private async findVisibleMessage(UserId: string, MessageId?: string): Promise<Either<AbstractError, MessageModel>> {
 
-        const oFound = await this.findMemberMessage(UserId, MessageId);
+        const oFound = await this.Access.requireMemberMessage(UserId, MessageId);
 
         if (oFound.isLeft()) {
             return left(oFound.value);
@@ -382,6 +367,7 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
         await this.Repository.markDeleted(Message.Id, new Date().toISOString());
         await this.Attachments.clearForDeletion(Message.Id);
         await this.Views.deleteByMessageId(Message.Id);
+        await this.Reactions.deleteByMessageId(Message.Id);
         await this.refreshDeletedPreview(Message);
         await this.publishToMembers(Request, Message.ConversationId, {
             type: 'message.deleted',
@@ -408,7 +394,7 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
 
         const oSaved = await this.Repository.findById(MessageId) as MessageModel;
 
-        return { ...oSaved.toEntityObject(), Text: null, CanDelete: false } as Message;
+        return { ...oSaved.toEntityObject(), Text: null, CanDelete: false, MyReaction: null, ReceiptStatus: null } as Message;
 
     }
 
@@ -428,7 +414,7 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
 
     private async requireForwardable(UserId: string, MessageId?: string): Promise<Either<AbstractError, MessageModel>> {
 
-        const oFound = await this.findMemberMessage(UserId, MessageId);
+        const oFound = await this.Access.requireMemberMessage(UserId, MessageId);
 
         if (oFound.isLeft()) {
             return left(oFound.value);
@@ -599,6 +585,7 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
                 payload: { ConversationId: Message.ConversationId, MessageId: Message.Id, SenderId: Message.SenderId ?? null }
             });
             this.Push.notifyNewMessage(Message);
+            this.Receipts.notifyDelivered(Message);
 
         });
 

@@ -14,6 +14,8 @@ import { oInviteRouteFactory } from './invite';
 import { oRoleRouteFactory } from './role';
 import { oMediaRouteFactory } from './media';
 import { oViewOnceRouteFactory } from './view-once';
+import { oReactionRouteFactory } from './reaction';
+import { oReceiptRouteFactory } from './receipt';
 
 const makeMainRoute = (): MainRoute => {
 
@@ -31,7 +33,9 @@ const makeMainRoute = (): MainRoute => {
         oInviteRouteFactory,
         oRoleRouteFactory,
         oViewOnceRouteFactory,
-        oMediaRouteFactory
+        oMediaRouteFactory,
+        oReactionRouteFactory,
+        oReceiptRouteFactory
     ]);
 
 };

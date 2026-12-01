@@ -9,7 +9,9 @@ import { MessageViewRepository } from '@/repositories/message-view';
 import { AttachmentRepository } from '@/repositories/attachment';
 import { MessageViewModel } from '@/models/message-view';
 import { UserModel } from '@/models/user';
+import { MessageReactionRepository } from '@/repositories/message-reaction';
 import { UserRepository } from '@/repositories/user';
+import { ReceiptService } from '@/services/receipt';
 import { ListingService } from './protocols';
 import { BaseServiceImplementation } from '../base/implementation';
 
@@ -45,7 +47,9 @@ export class ListingServiceImplementation extends BaseServiceImplementation<Conv
         private readonly Users: UserRepository,
         private readonly MessageItems: MessageRepository,
         private readonly Views: MessageViewRepository,
-        private readonly Attachments: AttachmentRepository
+        private readonly Attachments: AttachmentRepository,
+        private readonly Reactions: MessageReactionRepository,
+        private readonly Receipts: ReceiptService
     ) {
 
         super();
@@ -164,6 +168,25 @@ export class ListingServiceImplementation extends BaseServiceImplementation<Conv
         });
 
         await this.applyViewOnceStates(UserId, aRows.filter((oRow) => oStates.get(oRow.ID as string)?.IsLiveViewOnce), oStates);
+        await this.applyReactionAndReceiptStates(UserId, aRows, aStates);
+
+    }
+
+
+    /** MyReaction e ReceiptStatus sempre presentes (null quando não se aplicam); uma consulta de reações e uma de membros por página. */
+    private async applyReactionAndReceiptStates(UserId: string, Rows: Message[], States: MessageModel[]): Promise<void> {
+
+        const oMine = new Map<string, string>((await this.Reactions.findByUserAndMessages(UserId, Rows.map((oRow) => oRow.ID as string)))
+            .map((oReaction): [string, string] => [oReaction.MessageId, oReaction.Emoji]));
+        const oStatuses = await this.Receipts.statusesOf(UserId, States);
+
+        Rows.forEach((oRow) => {
+
+            const sId = oRow.ID as string;
+
+            Object.assign(oRow, { MyReaction: oMine.get(sId) ?? null, ReceiptStatus: oStatuses.get(sId) ?? null });
+
+        });
 
     }
 

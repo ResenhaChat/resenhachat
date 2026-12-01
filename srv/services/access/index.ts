@@ -1,1 +1,1 @@
-export type { AccessService, ConversationAccess } from './protocols';
+export type { AccessService, ConversationAccess, MemberMessage } from './protocols';
