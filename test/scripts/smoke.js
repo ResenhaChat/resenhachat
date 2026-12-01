@@ -495,6 +495,209 @@ async function editChecks(sDavi, sAna, sJoao) {
     await adminOnlyChannelChecks(sDavi, sAna);
 }
 
+const deleteMessage = (sToken, sMessageId) => http('POST', '/service/Chat/DeleteMessage', sToken, { Message_ID: sMessageId });
+
+const forwardMessage = (sToken, Body) => http('POST', '/service/Chat/ForwardMessage', sToken, Body);
+
+const rowOf = async (sToken, sMessageId, sSelect) => messageOf(await http('GET', `/service/Chat/Messages?$filter=ID eq ${sMessageId}&$select=${sSelect}`, sToken));
+
+const forwardedCount = async (sToken, sConversationId) => (await http('GET', `/service/Chat/Messages?$filter=Conversation_ID eq ${sConversationId} and IsForwarded eq true&$select=ID`, sToken)).body.value.length;
+
+async function deleteChecks(sDavi, sAna, sJoao) {
+
+    const oWs = await connect(sAna);
+    const sGroupId = (await http('POST', '/service/Chat/CreateConversation', sDavi, { Kind: 'Group', Name: 'Moderacao', MemberIds: [ANA] })).body.ID;
+    const sDirectId = (await http('POST', '/service/Chat/StartDirect', sDavi, { User_ID: ANA })).body.ID;
+
+    const oOwn = await sendMessage(sDavi, { Conversation_ID: GERAL, Text: 'Apagar eu mesmo' });
+    const oDeleted = await deleteMessage(sDavi, oOwn.body.ID);
+    check('DeleteMessage do proprio = 200 com Text null e DeletedAt', oDeleted.status === 200 && oDeleted.body.Text === null && !!oDeleted.body.DeletedAt, oDeleted);
+    const oState = await rowOf(sDavi, oOwn.body.ID, 'ID,Text,DeletedAt,CanDelete');
+    check('apagada: Text null, DeletedAt e CanDelete false', oState.Text === null && !!oState.DeletedAt && oState.CanDelete === false, oState);
+    check('apagar de novo = 200 (idempotente)', (await deleteMessage(sDavi, oOwn.body.ID)).status === 200);
+
+    const oOther = await sendMessage(sDavi, { Conversation_ID: GERAL, Text: 'Ana nao apaga' });
+    check('membro comum nao apaga mensagem alheia = 403', (await deleteMessage(sAna, oOther.body.ID)).status === 403);
+    check('CanDelete false para membro comum na mensagem alheia', (await rowOf(sAna, oOther.body.ID, 'ID,CanDelete')).CanDelete === false);
+    check('CanDelete true para o remetente na propria mensagem', (await rowOf(sDavi, oOther.body.ID, 'ID,CanDelete')).CanDelete === true);
+
+    const oAnaInGroup = await sendMessage(sAna, { Conversation_ID: sGroupId, Text: 'Mensagem da ana no grupo' });
+    check('dono de grupo apaga a mensagem de outro membro = 200', (await deleteMessage(sDavi, oAnaInGroup.body.ID)).status === 200);
+    const oDaviInGroup = await sendMessage(sDavi, { Conversation_ID: sGroupId, Text: 'Mensagem do dono' });
+    check('membro comum nao apaga mensagem do dono no grupo = 403', (await deleteMessage(sAna, oDaviInGroup.body.ID)).status === 403);
+
+    const oDirectMsg = await sendMessage(sDavi, { Conversation_ID: sDirectId, Text: 'Direct do davi' });
+    check('Direct: o outro nao apaga = 403', (await deleteMessage(sAna, oDirectMsg.body.ID)).status === 403);
+
+    const sSystemId = messageOf(await http('GET', `/service/Chat/Messages?$filter=Conversation_ID eq ${sGroupId}&$orderby=createdAt`, sDavi))?.ID;
+    check('apagar mensagem de sistema = 400', (await deleteMessage(sDavi, sSystemId)).status === 400);
+
+    const oProjectMsg = await sendMessage(sDavi, { Conversation_ID: PROJETO, Text: 'Segredo para apagar' });
+    check('nao membro apagar = 404', (await deleteMessage(sJoao, oProjectMsg.body.ID)).status === 404);
+
+    await mediaDeleteChecks(sDavi);
+    await replyDeleteChecks(sDavi, sAna);
+
+    const oLast = await sendMessage(sDavi, { Conversation_ID: GERAL, Text: 'Ultima a apagar' });
+    const oBeforePreview = await http('GET', `/service/Chat/Conversations(${GERAL})?$select=LastMessageAt`, sDavi);
+    await deleteMessage(sDavi, oLast.body.ID);
+    const oAfterPreview = await fetch(`http://${HOST}/service/Chat/Conversations(${GERAL})?$select=LastMessage,LastMessageAt`, { headers: { Authorization: `Bearer ${sDavi}`, 'Accept-Language': 'pt-BR' } }).then((oResponse) => oResponse.json());
+    check('apagar a ultima atualiza a previa sem mudar LastMessageAt', oAfterPreview.LastMessage === '🚫 Mensagem apagada' && oAfterPreview.LastMessageAt === oBeforePreview.body.LastMessageAt, oAfterPreview);
+
+    await wait(400);
+    const oEvent = oWs.events.find((o) => o.type === 'message.deleted' && o.payload.MessageId === oLast.body.ID);
+    check('WS message.deleted chega ao outro membro sem texto', oEvent?.payload.ConversationId === GERAL && !('Text' in oEvent.payload), oWs.events);
+    check('WS message.deleted chega a membro do grupo', oWs.events.some((o) => o.type === 'message.deleted' && o.payload.MessageId === oAnaInGroup.body.ID), oWs.events);
+    oWs.socket.close();
+
+    return { sGroupId, sSystemId, sDeletedId: oOwn.body.ID };
+
+}
+
+
+async function mediaDeleteChecks(sDavi) {
+
+    const sPng = await sharp({ create: { width: 40, height: 30, channels: 3, background: '#a52' } }).png().toBuffer();
+    const oImage = await createUpload(sDavi, { Conversation_ID: GERAL, Kind: 'Image', MimeType: 'image/png', FileName: 'apagar.png', Size: sPng.length });
+    await raw('PUT', `/service/Chat/Uploads(${oImage.body.ID})/Content`, sDavi, sPng, { 'Content-Type': 'image/png' });
+    const oPhoto = await sendMessage(sDavi, { Conversation_ID: GERAL, Upload_ID: oImage.body.ID });
+    const sAttachmentId = messageOf(await http('GET', `/service/Chat/Messages?$filter=ID eq ${oPhoto.body.ID}&$expand=Attachment`, sDavi))?.Attachment?.ID;
+    const sMt = await mediaTokenOf('davi');
+
+    check('foto antes de apagar = 200', (await raw('GET', `/service/Chat/Attachments(${sAttachmentId})/Content?mt=${sMt}`)).status === 200);
+    await deleteMessage(sDavi, oPhoto.body.ID);
+    const oContent = await raw('GET', `/service/Chat/Attachments(${sAttachmentId})/Content?mt=${sMt}`);
+    check('Content de mensagem apagada = 410 (sem bytes)', oContent.status === 410 && oContent.buffer.length < 200, oContent.status);
+    check('Thumbnail de mensagem apagada = 410', (await raw('GET', `/service/Chat/Attachments(${sAttachmentId})/Thumbnail?mt=${sMt}`)).status === 410);
+    const oMetadata = await http('GET', `/service/Chat/Messages?$filter=ID eq ${oPhoto.body.ID}&$select=ID,Text,DeletedAt,CanDelete`, sDavi);
+    check('apagada com anexo: Text null e CanDelete false', messageOf(oMetadata).Text === null && messageOf(oMetadata).CanDelete === false, oMetadata.body);
+
+}
+
+
+async function replyDeleteChecks(sDavi, sAna) {
+
+    const oTarget = await sendMessage(sDavi, { Conversation_ID: GERAL, Text: 'Mensagem citada' });
+    const oQuote = await sendMessage(sAna, { Conversation_ID: GERAL, Text: 'Respondo a citada', ReplyTo_ID: oTarget.body.ID });
+    await deleteMessage(sDavi, oTarget.body.ID);
+    const oQuoteRead = await http('GET', `/service/Chat/Messages?$filter=ID eq ${oQuote.body.ID}&$select=ID&$expand=ReplyTo($select=ID,Text,DeletedAt)`, sAna);
+    const oQuoted = messageOf(oQuoteRead)?.ReplyTo;
+    check('ReplyTo de mensagem apagada: Text null e DeletedAt', oQuoted?.Text === null && !!oQuoted?.DeletedAt, oQuoteRead.body);
+    check('responder a mensagem apagada = 400', (await sendMessage(sAna, { Conversation_ID: GERAL, Text: 'x', ReplyTo_ID: oTarget.body.ID })).status === 400);
+
+}
+
+
+async function forwardChecks(sDavi, sAna, sJoao, { sGroupId, sSystemId, sDeletedId }) {
+
+    const sPng = await sharp({ create: { width: 64, height: 48, channels: 3, background: '#15a' } }).png().toBuffer();
+    const sOgg = Buffer.concat([Buffer.from('OggS'), Buffer.alloc(64, 6)]);
+
+    const oText = await sendMessage(sDavi, { Conversation_ID: GERAL, Text: 'Texto a encaminhar' });
+    const oFwdText = await forwardMessage(sDavi, { Message_ID: oText.body.ID, ConversationIds: [GERAL, sGroupId] });
+    check('encaminhar texto para 2 conversas = 200 com 2', oFwdText.status === 200 && oFwdText.body.value === 2, oFwdText.body);
+    const oCopyRow = await http('GET', `/service/Chat/Messages?$filter=Conversation_ID eq ${sGroupId} and IsForwarded eq true&$select=ID,Text,IsForwarded`, sDavi);
+    check('copia de texto marcada como encaminhada', messageOf(oCopyRow)?.Text === 'Texto a encaminhar' && messageOf(oCopyRow)?.IsForwarded === true, oCopyRow.body);
+    const oGroupPreview = await http('GET', `/service/Chat/Conversations(${sGroupId})?$select=LastMessage`, sDavi);
+    check('previa do grupo atualizada pelo encaminhamento', oGroupPreview.body.LastMessage === 'Texto a encaminhar', oGroupPreview.body);
+
+    const oPhoto = await createUpload(sDavi, { Conversation_ID: GERAL, Kind: 'Image', MimeType: 'image/png', FileName: 'encaminhar.png', Size: sPng.length });
+    await raw('PUT', `/service/Chat/Uploads(${oPhoto.body.ID})/Content`, sDavi, sPng, { 'Content-Type': 'image/png' });
+    const oPhotoMsg = await sendMessage(sDavi, { Conversation_ID: GERAL, Upload_ID: oPhoto.body.ID });
+    const oFwdPhoto = await forwardMessage(sDavi, { Message_ID: oPhotoMsg.body.ID, ConversationIds: [sGroupId] });
+    check('encaminhar foto = 200 com 1', oFwdPhoto.status === 200 && oFwdPhoto.body.value === 1, oFwdPhoto.body);
+    const oPhotoCopies = await http('GET', `/service/Chat/Messages?$filter=Conversation_ID eq ${sGroupId} and IsForwarded eq true&$expand=Attachment`, sDavi);
+    const oCopy = oPhotoCopies.body.value.find((oRow) => oRow.Kind === 'Image');
+    const sMt = await mediaTokenOf('davi');
+    const sOriginalAttachmentId = messageOf(await http('GET', `/service/Chat/Messages?$filter=ID eq ${oPhotoMsg.body.ID}&$expand=Attachment`, sDavi))?.Attachment?.ID;
+    const oOriginal = await raw('GET', `/service/Chat/Attachments(${sOriginalAttachmentId})/Content?mt=${sMt}`);
+    const oCopyContent = await raw('GET', `/service/Chat/Attachments(${oCopy?.Attachment?.ID})/Content?mt=${sMt}`);
+    check('Content da copia encaminhada = 200 com o mesmo tamanho', oCopyContent.status === 200 && oCopyContent.buffer.length > 0 && oCopyContent.buffer.length === oOriginal.buffer.length, oCopyContent.status);
+
+    const aSix = ['00000000-0000-4000-8000-0000000000a1', '00000000-0000-4000-8000-0000000000a2', '00000000-0000-4000-8000-0000000000a3', '00000000-0000-4000-8000-0000000000a4', '00000000-0000-4000-8000-0000000000a5', '00000000-0000-4000-8000-0000000000a6'];
+    check('6 destinos = 400', (await forwardMessage(sDavi, { Message_ID: oText.body.ID, ConversationIds: aSix })).status === 400);
+    check('0 destinos = 400', (await forwardMessage(sDavi, { Message_ID: oText.body.ID, ConversationIds: [] })).status === 400);
+
+    const sOnlyAdmins = (await http('POST', '/service/Chat/CreateConversation', sDavi, { Kind: 'Group', Name: 'Encaminhar so admins', MemberIds: [ANA] })).body.ID;
+    await http('PATCH', `/service/Chat/Conversations(${sOnlyAdmins})`, sDavi, { OnlyAdminsCanPost: true });
+    const oAnaText = await sendMessage(sAna, { Conversation_ID: GERAL, Text: 'Ana encaminha' });
+    const iBefore = await forwardedCount(sDavi, GERAL);
+    const oBlocked = await forwardMessage(sAna, { Message_ID: oAnaText.body.ID, ConversationIds: [GERAL, sOnlyAdmins] });
+    check('destino so-admins para membro comum = 403', oBlocked.status === 403, oBlocked.body);
+    check('recusa tudo: nada criado no Geral', (await forwardedCount(sDavi, GERAL)) === iBefore);
+
+    const oVoUpload = await createUpload(sDavi, { Conversation_ID: GERAL, Kind: 'Audio', MimeType: 'audio/ogg', FileName: 'encaminhar-vo.ogg', Size: sOgg.length, DurationSeconds: 2 });
+    await raw('PUT', `/service/Chat/Uploads(${oVoUpload.body.ID})/Content`, sDavi, sOgg, { 'Content-Type': 'audio/ogg' });
+    const oVo = await sendMessage(sDavi, { Conversation_ID: GERAL, Upload_ID: oVoUpload.body.ID, IsViewOnce: true });
+    check('visualizacao unica nao encaminha = 400', (await forwardMessage(sDavi, { Message_ID: oVo.body.ID, ConversationIds: [sGroupId] })).status === 400);
+    check('mensagem apagada nao encaminha = 400', (await forwardMessage(sDavi, { Message_ID: sDeletedId, ConversationIds: [sGroupId] })).status === 400);
+    check('mensagem de sistema nao encaminha = 400', (await forwardMessage(sDavi, { Message_ID: sSystemId, ConversationIds: [sGroupId] })).status === 400);
+    const oProjectMsg = await sendMessage(sDavi, { Conversation_ID: PROJETO, Text: 'Projeto para encaminhar' });
+    check('nao membro da origem encaminha = 404', (await forwardMessage(sJoao, { Message_ID: oProjectMsg.body.ID, ConversationIds: [GERAL] })).status === 404);
+
+}
+
+async function videoForwardChecks(sDavi, sGroupId) {
+
+    const sMp4 = Buffer.concat([Buffer.from([0, 0, 0, 16]), Buffer.from('ftypisom'), Buffer.alloc(64, 7)]);
+    const sJpeg = await sharp({ create: { width: 160, height: 90, channels: 3, background: '#c63' } }).jpeg().toBuffer();
+    const oVideo = await createUpload(sDavi, { Conversation_ID: GERAL, Kind: 'Video', MimeType: 'video/mp4', FileName: 'clip.mp4', Size: sMp4.length, DurationSeconds: 3, Width: 160, Height: 90 });
+    await raw('PUT', `/service/Chat/Uploads(${oVideo.body.ID})/Content`, sDavi, sMp4, { 'Content-Type': 'video/mp4' });
+    const oThumbPut = await raw('PUT', `/service/Chat/Uploads(${oVideo.body.ID})/Thumbnail`, sDavi, sJpeg, { 'Content-Type': 'image/jpeg' });
+    check('miniatura do video gravada (204)', oThumbPut.status === 204, oThumbPut.status);
+    const oVideoMsg = await sendMessage(sDavi, { Conversation_ID: GERAL, Upload_ID: oVideo.body.ID });
+    const oFwd = await forwardMessage(sDavi, { Message_ID: oVideoMsg.body.ID, ConversationIds: [sGroupId] });
+    check('encaminhar video = 200 com 1', oFwd.status === 200 && oFwd.body.value === 1, oFwd.body);
+
+    const sMt = await mediaTokenOf('davi');
+    const oCopies = await http('GET', `/service/Chat/Messages?$filter=Conversation_ID eq ${sGroupId} and IsForwarded eq true&$expand=Attachment`, sDavi);
+    const oCopy = oCopies.body.value.find((oRow) => oRow.Kind === 'Video');
+    const sOriginalId = messageOf(await http('GET', `/service/Chat/Messages?$filter=ID eq ${oVideoMsg.body.ID}&$expand=Attachment`, sDavi))?.Attachment?.ID;
+    const oOriginalThumb = await raw('GET', `/service/Chat/Attachments(${sOriginalId})/Thumbnail?mt=${sMt}`);
+    const oCopyThumb = await raw('GET', `/service/Chat/Attachments(${oCopy?.Attachment?.ID})/Thumbnail?mt=${sMt}`);
+    check('Thumbnail da copia do video = 200 com o mesmo tamanho', oCopyThumb.status === 200 && oCopyThumb.buffer.length > 0 && oCopyThumb.buffer.length === oOriginalThumb.buffer.length, oCopyThumb.status);
+
+}
+
+
+async function moderationChecks(sDavi, sAna, sJoao) {
+
+    const sGroupX = (await http('POST', '/service/Chat/CreateConversation', sDavi, { Kind: 'Group', Name: 'Grupo X', MemberIds: [ANA, JOAO] })).body.ID;
+    const sGroupY = (await http('POST', '/service/Chat/CreateConversation', sDavi, { Kind: 'Group', Name: 'Grupo Y', MemberIds: [JOAO] })).body.ID;
+    check('dono promove ana a admin', (await http('POST', '/service/Chat/SetMemberRole', sDavi, { Conversation_ID: sGroupX, User_ID: ANA, Role: 'Admin' })).status < 300);
+
+    const oJoaoMsg = await sendMessage(sJoao, { Conversation_ID: sGroupX, Text: 'Mensagem do joao' });
+    check('admin nao-dono apaga mensagem de membro = 200', (await deleteMessage(sAna, oJoaoMsg.body.ID)).status === 200);
+    const oYMsg = await sendMessage(sJoao, { Conversation_ID: sGroupY, Text: 'Mensagem do grupo Y' });
+    check('admin do grupo X nao apaga mensagem do grupo Y = 404', (await deleteMessage(sAna, oYMsg.body.ID)).status === 404);
+
+    check('dono rebaixa ana a Member', (await http('POST', '/service/Chat/SetMemberRole', sDavi, { Conversation_ID: sGroupX, User_ID: ANA, Role: 'Member' })).status < 300);
+    const oJoaoMsg2 = await sendMessage(sJoao, { Conversation_ID: sGroupX, Text: 'Outra do joao' });
+    check('rebaixada a Member nao apaga mensagem alheia = 403', (await deleteMessage(sAna, oJoaoMsg2.body.ID)).status === 403);
+    check('CanDelete false para quem foi rebaixado', (await rowOf(sAna, oJoaoMsg2.body.ID, 'ID,CanDelete')).CanDelete === false);
+
+    const sOnlyAdmins = (await http('POST', '/service/Chat/CreateConversation', sDavi, { Kind: 'Group', Name: 'So admins com joao', MemberIds: [JOAO] })).body.ID;
+    const oOwnJoao = await sendMessage(sJoao, { Conversation_ID: sOnlyAdmins, Text: 'Propria do joao' });
+    await http('PATCH', `/service/Chat/Conversations(${sOnlyAdmins})`, sDavi, { OnlyAdminsCanPost: true });
+    check('membro comum apaga a propria em grupo so-admins = 200', (await deleteMessage(sJoao, oOwnJoao.body.ID)).status === 200);
+
+}
+
+
+async function forwardRateChecks(sMaria) {
+
+    const oMsg = await sendMessage(sMaria, { Conversation_ID: GERAL, Text: 'Encaminhamento em rajada' });
+    const aStatus = [];
+
+    for (let iCall = 0; iCall < 11; iCall += 1) {
+        aStatus.push((await forwardMessage(sMaria, { Message_ID: oMsg.body.ID, ConversationIds: [GERAL] })).status);
+    }
+
+    check('10 encaminhamentos no minuto passam (200)', aStatus.slice(0, 10).every((iStatus) => iStatus === 200), aStatus);
+    check('11o encaminhamento no mesmo minuto = 429', aStatus[10] === 429, aStatus);
+
+}
+
 (async () => {
     const sDavi = await login('davi');
     const sAna = await login('ana@resenha.dev');
@@ -658,6 +861,11 @@ async function editChecks(sDavi, sAna, sJoao) {
     await audioChecks(sDavi, sAna);
     await viewOnceChecks(sDavi, sAna, sJoao, oAnaWs);
     await editChecks(sDavi, sAna, sJoao);
+    const oDeleteRefs = await deleteChecks(sDavi, sAna, sJoao);
+    await forwardChecks(sDavi, sAna, sJoao, oDeleteRefs);
+    await videoForwardChecks(sDavi, oDeleteRefs.sGroupId);
+    await moderationChecks(sDavi, sAna, sJoao);
+    await forwardRateChecks(oReg.body.AccessToken);
     oAnaWs.socket.close();
     oJoaoWs.socket.close();
     process.exit(process.exitCode || 0);

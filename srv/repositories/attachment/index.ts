@@ -1,1 +1,1 @@
-export type { AttachmentRepository } from './protocols';
+export type { AttachmentBinaries, AttachmentRepository, AttachmentSource } from './protocols';

@@ -23,7 +23,7 @@ export class MediaRouteImplementation extends BaseRouteImplementation<Attachment
         Service.on('CreateUpload', this.createUpload.bind(this));
         Service.before('UPDATE', Service.entities.Uploads, this.beforeUpdate.bind(this));
         Service.before('READ', Service.entities.Attachments, (Request: Request) => MediaDelivery.requireStreamColumns(Request.query));
-        Service.after('READ', Service.entities.Attachments, (Rows: unknown) => this.applyDelivery(Rows));
+        Service.after('READ', Service.entities.Attachments, (Rows: unknown, Request: Request) => this.applyDelivery(Rows, Request));
 
     }
 
@@ -61,8 +61,9 @@ export class MediaRouteImplementation extends BaseRouteImplementation<Attachment
     }
 
 
-    private applyDelivery(Rows: unknown): void {
+    private applyDelivery(Rows: unknown, Request: Request): void {
 
+        this.rejectDeleted(Request, Rows);
         MediaDelivery.apply(Rows, (oRow: DeliveredRow, bDownload: boolean) => this.Controller.deliveryOf(
             String(oRow.Kind),
             String(oRow.$mediaContentType ?? ''),
@@ -70,6 +71,17 @@ export class MediaRouteImplementation extends BaseRouteImplementation<Attachment
             String(oRow.$mediaProperty ?? ''),
             oRow.$mediaViewOnce === true
         ));
+
+    }
+
+
+    private rejectDeleted(Request: Request, Rows: unknown): void {
+
+        const aRows = (Array.isArray(Rows) ? Rows : [Rows]) as DeliveredRow[];
+
+        if (aRows.some((oRow) => MediaDelivery.isStreamRow(oRow) && MediaDelivery.isDeletedRow(oRow))) {
+            this.rejectOnError(Request, { status: 410, data: 'error.messageDeleted' });
+        }
 
     }
 

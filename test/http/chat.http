@@ -66,6 +66,28 @@ Content-Type: application/json
     "Text": "Bom dia, resenha! (editada)"
 }
 
+### Apagar mensagem para todos (quem enviou; dono/admin em grupo, canal ou Geral; Direct so quem enviou; System nao)
+POST {{chat}}/DeleteMessage
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "Message_ID": "00000000-0000-0000-0000-000000000000"
+}
+
+### Encaminhar mensagem para ate 5 conversas (1 a 5 IDs distintos; cada uma precisa aceitar envio)
+POST {{chat}}/ForwardMessage
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "Message_ID": "00000000-0000-0000-0000-000000000000",
+    "ConversationIds": [
+        "00000000-0000-4000-8000-000000000001",
+        "00000000-0000-4000-8000-000000000002"
+    ]
+}
+
 ### Marcar como lida
 POST {{chat}}/MarkAsRead
 Authorization: Bearer {{token}}

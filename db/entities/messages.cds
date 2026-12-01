@@ -15,6 +15,7 @@ entity Messages : cuid, managed {
     Text         : String(4000);
     ReplyTo      : Association to Messages;
     IsViewOnce   : Boolean default false;
+    IsForwarded  : Boolean default false;
     EditedAt     : Timestamp;
     DeletedAt    : Timestamp;
     SystemKey    : String(40);

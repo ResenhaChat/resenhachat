@@ -22,6 +22,13 @@ export class MessageViewRepositoryImplementation extends BaseRepositoryImplement
     }
 
 
+    public async deleteByMessageId(MessageId: string): Promise<void> {
+
+        await cds.run(DELETE.from(this.getEntity()).where({ Message_ID: MessageId }));
+
+    }
+
+
     public async countByMessageId(MessageId: string): Promise<number> {
 
         const oRow: { Total: number } | undefined = await cds.run(

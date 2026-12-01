@@ -1,23 +1,27 @@
 import { Request } from '@sap/cds';
 import { Either, left, right } from '@sweet-monads/either';
 import { Message } from '@models/ChatService';
-import { AbstractError, NotFoundError, PermissionDenied, ValidationError } from '@/errors';
+import { AbstractError, NotFoundError, PermissionDenied, TooManyRequestsError, ValidationError } from '@/errors';
 import { LAST_MESSAGE_PREVIEW_LENGTH, SYSTEM_MESSAGE_LOCALE } from '@/constants/conversations';
-import { EDIT_WINDOW_MINUTES } from '@/constants/message-limits';
+import { EDIT_WINDOW_MINUTES, FORWARD_LIMITS } from '@/constants/message-limits';
 import { Messages } from '@/infrastructure/Messages';
+import { RateLimiter } from '@/infrastructure/RateLimiter';
 import { MessageText } from '@/infrastructure/MessageText';
 import { SystemText } from '@/infrastructure/SystemText';
 import { AttachmentModel } from '@/models/attachment';
+import { ConversationMemberModel } from '@/models/conversation-member';
 import { MessageModel } from '@/models/message';
-import { AttachmentRepository } from '@/repositories/attachment';
+import { AttachmentRepository, AttachmentSource } from '@/repositories/attachment';
 import { ConversationMemberRepository } from '@/repositories/conversation-member';
 import { ConversationRepository } from '@/repositories/conversation';
 import { MessageRepository } from '@/repositories/message';
+import { MessageViewRepository } from '@/repositories/message-view';
+import { RealtimeEvent } from '@/realtime/events';
 import { RealtimeHub } from '@/realtime/hub';
 import { AccessService } from '@/services/access';
 import { MediaService } from '@/services/media';
 import { PushService } from '@/services/push';
-import { EditMessageInput, MessageService, SendMessageInput } from './protocols';
+import { DeleteMessageInput, EditMessageInput, ForwardMessageInput, MessageService, SendMessageInput } from './protocols';
 import { BaseServiceImplementation } from '../base/implementation';
 
 type LastMessage = {
@@ -26,7 +30,29 @@ type LastMessage = {
     Args?: string;
 };
 
+type MemberMessage = {
+    Message: MessageModel;
+    Actor: ConversationMemberModel;
+};
+
+type MessageDraft = {
+    Id: string;
+    ConversationId: string;
+    SenderId: string;
+    Kind: string;
+    Text: string;
+    ReplyToId?: string;
+    IsViewOnce: boolean;
+    IsForwarded: boolean;
+};
+
+const TEXT_KIND = 'Text';
+
+const DELETED_PREVIEW_KEY = 'preview.deleted';
+
 export class MessageServiceImplementation extends BaseServiceImplementation<Message> implements MessageService {
+
+    private readonly forwardLimiter = new RateLimiter(FORWARD_LIMITS.maxPerMinute, 1);
 
     constructor(
         private readonly Repository: MessageRepository,
@@ -36,7 +62,8 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
         private readonly Push: PushService,
         private readonly Media: MediaService,
         private readonly Access: AccessService,
-        private readonly Attachments: AttachmentRepository
+        private readonly Attachments: AttachmentRepository,
+        private readonly Views: MessageViewRepository
     ) {
 
         super();
@@ -77,7 +104,7 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
                 return left(new ValidationError('error.viewOnceNotAllowed'));
             }
 
-            const oMessage = await this.store(sConversationId, UserId, Input, oUpload.value);
+            const oMessage = await this.store(this.draftOf(UserId, Input, oUpload.value), oUpload.value);
 
             if (oUpload.value) {
 
@@ -110,7 +137,7 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
 
             const oMessage = oFound.value;
             const sText = MessageText.normalize(Input.Text);
-            const oText = MessageText.check(sText, oMessage.Kind === 'Text');
+            const oText = MessageText.check(sText, oMessage.Kind === TEXT_KIND);
 
             if (oText.isLeft()) {
                 return left(oText.value);
@@ -123,6 +150,90 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
             const oSaved = await this.Repository.findById(oMessage.Id) as MessageModel;
 
             return right({ ...oSaved.toEntityObject(), CanEdit: true } as Message);
+
+        });
+
+    }
+
+
+    public async deleteMessage(UserId: string, Input: DeleteMessageInput, Request: Request): Promise<Either<AbstractError, Message>> {
+
+        return this.execute(async () => {
+
+            const oFound = await this.findMemberMessage(UserId, Input.Message_ID);
+
+            if (oFound.isLeft()) {
+                return left(oFound.value);
+            }
+
+            const { Message: oMessage, Actor: oActor } = oFound.value;
+
+            if (oMessage.IsSystem) {
+                return left(new ValidationError('error.deleteNotAllowed'));
+            }
+
+            if (oMessage.IsDeleted) {
+                return right(await this.deletedView(oMessage.Id));
+            }
+
+            const oPermission = await this.requireDeletePermission(UserId, oMessage, oActor);
+
+            if (oPermission.isLeft()) {
+                return left(oPermission.value);
+            }
+
+            await this.applyDelete(oMessage, Request);
+
+            return right(await this.deletedView(oMessage.Id));
+
+        });
+
+    }
+
+
+    public async forwardMessage(UserId: string, Input: ForwardMessageInput, Request: Request): Promise<Either<AbstractError, number>> {
+
+        if (!this.forwardLimiter.tryConsume(UserId)) {
+            return left(new TooManyRequestsError('error.tooManyForwards'));
+        }
+
+        return this.execute(async () => {
+
+            const oTargets = this.targetsOf(Input.ConversationIds);
+
+            if (oTargets.isLeft()) {
+                return left(oTargets.value);
+            }
+
+            const oSource = await this.requireForwardable(UserId, Input.Message_ID);
+
+            if (oSource.isLeft()) {
+                return left(oSource.value);
+            }
+
+            const oMedia = await this.mediaOf(oSource.value);
+
+            if (oMedia.isLeft()) {
+                return left(oMedia.value);
+            }
+
+            const oPosting = await this.requirePosters(UserId, oTargets.value);
+
+            if (oPosting.isLeft()) {
+                return left(oPosting.value);
+            }
+
+            const aForwarded: MessageModel[] = [];
+
+            for (const sConversationId of oTargets.value) {
+                aForwarded.push(await this.forwardTo(sConversationId, UserId, oSource.value, oMedia.value));
+            }
+
+            for (const oMessage of aForwarded) {
+                await this.publishCreated(Request, oMessage);
+            }
+
+            return right(aForwarded.length);
 
         });
 
@@ -194,22 +305,35 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
     }
 
 
-    private async findVisibleMessage(UserId: string, MessageId?: string): Promise<Either<AbstractError, MessageModel>> {
+    private async findMemberMessage(UserId: string, MessageId?: string): Promise<Either<AbstractError, MemberMessage>> {
 
         const oMessage = this.isBlank(MessageId) ? null : await this.Repository.findById(MessageId as string);
-        const oMembership = oMessage ? await this.Members.findMembership(oMessage.ConversationId, UserId) : null;
+        const oActor = oMessage ? await this.Members.findMembership(oMessage.ConversationId, UserId) : null;
 
-        if (!oMessage || !oMembership) {
+        if (!oMessage || !oActor) {
             return left(new NotFoundError('error.messageNotFound'));
         }
 
-        const oPoster = await this.Access.requirePoster(oMessage.ConversationId, UserId);
+        return right({ Message: oMessage, Actor: oActor });
+
+    }
+
+
+    private async findVisibleMessage(UserId: string, MessageId?: string): Promise<Either<AbstractError, MessageModel>> {
+
+        const oFound = await this.findMemberMessage(UserId, MessageId);
+
+        if (oFound.isLeft()) {
+            return left(oFound.value);
+        }
+
+        const oPoster = await this.Access.requirePoster(oFound.value.Message.ConversationId, UserId);
 
         if (oPoster.isLeft()) {
             return left(oPoster.value);
         }
 
-        return right(oMessage);
+        return right(oFound.value.Message);
 
     }
 
@@ -218,7 +342,10 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
 
         await this.Repository.updateText(Message.Id, Text || null, new Date().toISOString());
         await this.refreshLastMessage(Message, Text);
-        await this.publishUpdated(Request, Message);
+        await this.publishToMembers(Request, Message.ConversationId, {
+            type: 'message.updated',
+            payload: { ConversationId: Message.ConversationId, MessageId: Message.Id }
+        });
 
     }
 
@@ -229,10 +356,155 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
             return;
         }
 
-        const oUpload = Message.Kind === 'Text' ? null : await this.Attachments.findByMessageId(Message.Id);
+        const oUpload = Message.Kind === TEXT_KIND ? null : await this.Attachments.findByMessageId(Message.Id);
         const oLast = this.lastMessageOf(Text, oUpload, false);
 
         await this.Conversations.updateLastMessagePreviewIf(Message.ConversationId, Message.CreatedAt, oLast.Text, oLast.Key, oLast.Args);
+
+    }
+
+
+    private async requireDeletePermission(UserId: string, Message: MessageModel, Actor: ConversationMemberModel): Promise<Either<AbstractError, boolean>> {
+
+        const oConversation = await this.Conversations.findById(Message.ConversationId);
+
+        if (!Message.canBeDeletedBy(UserId, Actor.Role, oConversation?.IsModerated === true)) {
+            return left(new PermissionDenied('error.deleteNotOwner'));
+        }
+
+        return right(true);
+
+    }
+
+
+    private async applyDelete(Message: MessageModel, Request: Request): Promise<void> {
+
+        await this.Repository.markDeleted(Message.Id, new Date().toISOString());
+        await this.Attachments.clearForDeletion(Message.Id);
+        await this.Views.deleteByMessageId(Message.Id);
+        await this.refreshDeletedPreview(Message);
+        await this.publishToMembers(Request, Message.ConversationId, {
+            type: 'message.deleted',
+            payload: { ConversationId: Message.ConversationId, MessageId: Message.Id }
+        });
+
+    }
+
+
+    private async refreshDeletedPreview(Message: MessageModel): Promise<void> {
+
+        if (!Message.CreatedAt) {
+            return;
+        }
+
+        const sText = this.preview(Messages.text(DELETED_PREVIEW_KEY, SYSTEM_MESSAGE_LOCALE));
+
+        await this.Conversations.updateLastMessagePreviewIf(Message.ConversationId, Message.CreatedAt, sText, DELETED_PREVIEW_KEY, SystemText.serialize({}));
+
+    }
+
+
+    private async deletedView(MessageId: string): Promise<Message> {
+
+        const oSaved = await this.Repository.findById(MessageId) as MessageModel;
+
+        return { ...oSaved.toEntityObject(), Text: null, CanDelete: false } as Message;
+
+    }
+
+
+    private targetsOf(ConversationIds?: string[]): Either<AbstractError, string[]> {
+
+        const aIds = [...new Set(ConversationIds ?? [])].filter((sId) => !this.isBlank(sId));
+
+        if (!aIds.length || aIds.length > FORWARD_LIMITS.maxTargets) {
+            return left(new ValidationError('error.forwardTargets', { max: FORWARD_LIMITS.maxTargets }));
+        }
+
+        return right(aIds);
+
+    }
+
+
+    private async requireForwardable(UserId: string, MessageId?: string): Promise<Either<AbstractError, MessageModel>> {
+
+        const oFound = await this.findMemberMessage(UserId, MessageId);
+
+        if (oFound.isLeft()) {
+            return left(oFound.value);
+        }
+
+        const oMessage = oFound.value.Message;
+
+        if (oMessage.IsSystem || oMessage.IsDeleted || oMessage.IsViewOnce) {
+            return left(new ValidationError('error.forwardNotAllowed'));
+        }
+
+        return right(oMessage);
+
+    }
+
+
+    private async mediaOf(Message: MessageModel): Promise<Either<AbstractError, AttachmentSource | null>> {
+
+        if (Message.Kind === TEXT_KIND) {
+            return right(null);
+        }
+
+        const oSource = await this.Attachments.findSourceByMessageId(Message.Id);
+
+        if (!oSource?.Content) {
+            return left(new ValidationError('error.forwardNotAllowed'));
+        }
+
+        return right(oSource);
+
+    }
+
+
+    private async requirePosters(UserId: string, ConversationIds: string[]): Promise<Either<AbstractError, boolean>> {
+
+        for (const sConversationId of ConversationIds) {
+
+            const oPoster = await this.Access.requirePoster(sConversationId, UserId);
+
+            if (oPoster.isLeft()) {
+                return left(oPoster.value);
+            }
+
+        }
+
+        return right(true);
+
+    }
+
+
+    private async forwardTo(ConversationId: string, UserId: string, Source: MessageModel, Media: AttachmentSource | null): Promise<MessageModel> {
+
+        const sMessageId = this.generateUUID();
+        const oCopy = Media ? Media.Attachment.forwardedTo({
+            Id: this.generateUUID(),
+            ConversationId,
+            UploaderId: UserId,
+            MessageId: sMessageId,
+            UploadedAt: new Date().toISOString(),
+            HasThumbnail: Media.Thumbnail !== null
+        }) : null;
+        const oMessage = await this.store({
+            Id: sMessageId,
+            ConversationId,
+            SenderId: UserId,
+            Kind: Source.Kind,
+            Text: MessageText.normalize(Source.Text),
+            IsViewOnce: false,
+            IsForwarded: true
+        }, oCopy);
+
+        if (Media && oCopy) {
+            await this.Attachments.createCopy(oCopy, Media);
+        }
+
+        return oMessage;
 
     }
 
@@ -250,27 +522,40 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
     }
 
 
-    private async store(ConversationId: string, UserId: string, Input: SendMessageInput, Upload: AttachmentModel | null): Promise<MessageModel> {
+    private draftOf(UserId: string, Input: SendMessageInput, Upload: AttachmentModel | null): MessageDraft {
 
-        const sText = MessageText.normalize(Input.Text);
-        const bViewOnce = Input.IsViewOnce === true;
-        const oNew = MessageModel.with({
+        return {
             Id: this.generateUUID(),
-            ConversationId,
+            ConversationId: Input.Conversation_ID as string,
             SenderId: UserId,
-            Kind: Upload?.Kind ?? 'Text',
-            Text: sText || undefined,
+            Kind: Upload?.Kind ?? TEXT_KIND,
+            Text: MessageText.normalize(Input.Text),
             ReplyToId: Input.ReplyTo_ID ?? undefined,
-            IsViewOnce: bViewOnce
-        });
+            IsViewOnce: Input.IsViewOnce === true,
+            IsForwarded: false
+        };
 
-        await this.Repository.create(oNew);
+    }
 
-        const oSaved = await this.Repository.findById(oNew.Id) as MessageModel;
+
+    private async store(Draft: MessageDraft, Upload: AttachmentModel | null): Promise<MessageModel> {
+
+        await this.Repository.create(MessageModel.with({
+            Id: Draft.Id,
+            ConversationId: Draft.ConversationId,
+            SenderId: Draft.SenderId,
+            Kind: Draft.Kind,
+            Text: Draft.Text || undefined,
+            ReplyToId: Draft.ReplyToId,
+            IsViewOnce: Draft.IsViewOnce,
+            IsForwarded: Draft.IsForwarded
+        }));
+
+        const oSaved = await this.Repository.findById(Draft.Id) as MessageModel;
         const sCreatedAt = oSaved.CreatedAt as string;
 
-        await this.writeLastMessage(ConversationId, sCreatedAt, sText, Upload, bViewOnce);
-        await this.Members.markRead(ConversationId, UserId, sCreatedAt);
+        await this.writeLastMessage(Draft.ConversationId, sCreatedAt, Draft.Text, Upload, Draft.IsViewOnce);
+        await this.Members.markRead(Draft.ConversationId, Draft.SenderId, sCreatedAt);
 
         return oSaved;
 
@@ -320,18 +605,11 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
     }
 
 
-    private async publishUpdated(Request: Request, Message: MessageModel): Promise<void> {
+    private async publishToMembers(Request: Request, ConversationId: string, Event: RealtimeEvent): Promise<void> {
 
-        const aUserIds = await this.Members.findUserIds(Message.ConversationId);
+        const aUserIds = await this.Members.findUserIds(ConversationId);
 
-        Request.on('succeeded', () => {
-
-            this.Hub.publish(aUserIds, {
-                type: 'message.updated',
-                payload: { ConversationId: Message.ConversationId, MessageId: Message.Id }
-            });
-
-        });
+        Request.on('succeeded', () => this.Hub.publish(aUserIds, Event));
 
     }
 

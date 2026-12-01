@@ -7,3 +7,5 @@ export const MEMBER_ROLES = {
 } as const;
 
 export const ASSIGNABLE_ROLES: readonly string[] = [MEMBER_ROLES.Admin, MEMBER_ROLES.Member];
+
+export const MODERATOR_ROLES: readonly string[] = [MEMBER_ROLES.Owner, MEMBER_ROLES.Admin];

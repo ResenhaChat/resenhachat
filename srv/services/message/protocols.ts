@@ -17,7 +17,18 @@ export type EditMessageInput = {
     Text?: string;
 };
 
+export type DeleteMessageInput = {
+    Message_ID?: string;
+};
+
+export type ForwardMessageInput = {
+    Message_ID?: string;
+    ConversationIds?: string[];
+};
+
 export interface MessageService extends BaseService<Message> {
     sendMessage(UserId: string, Input: SendMessageInput, Request: Request): Promise<Either<AbstractError, Message>>;
     editMessage(UserId: string, Input: EditMessageInput, Request: Request): Promise<Either<AbstractError, Message>>;
+    deleteMessage(UserId: string, Input: DeleteMessageInput, Request: Request): Promise<Either<AbstractError, Message>>;
+    forwardMessage(UserId: string, Input: ForwardMessageInput, Request: Request): Promise<Either<AbstractError, number>>;
 }

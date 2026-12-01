@@ -31,6 +31,13 @@ export class MessageRepositoryImplementation extends BaseRepositoryImplementatio
     }
 
 
+    public async markDeleted(Id: string, DeletedAt: string): Promise<void> {
+
+        await cds.run(UPDATE(this.getEntity()).set({ DeletedAt, Text: null }).where({ ID: Id }));
+
+    }
+
+
     public async findAccessStates(Ids: string[]): Promise<MessageModel[]> {
 
         if (!Ids.length) {

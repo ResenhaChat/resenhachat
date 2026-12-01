@@ -33,6 +33,8 @@ const EMPTY_SUMMARY: ConversationSummary = {
 
 type LastMessageHolder = { LastMessage?: string | null };
 
+type DeleteScope = { Role: string | null; Moderated: boolean };
+
 type LastMessageTarget = { Id: string; Target: LastMessageHolder };
 
 export class ListingServiceImplementation extends BaseServiceImplementation<Conversation> implements ListingService {
@@ -148,17 +150,20 @@ export class ListingServiceImplementation extends BaseServiceImplementation<Conv
 
         const aStates = await this.MessageItems.findAccessStates(aRows.map((oRow) => oRow.ID as string));
         const oStates = new Map<string, MessageModel>(aStates.map((oState): [string, MessageModel] => [oState.Id, oState]));
+        const oScopes = await this.deleteScopesOf(UserId, aStates);
         const iNow = Date.now();
 
         aRows.forEach((oRow) => {
 
             const oState = oStates.get(oRow.ID as string);
+            const oScope = oState ? oScopes.get(oState.ConversationId) : undefined;
 
             oRow.CanEdit = !!oState && oState.isSentBy(UserId) && oState.AllowsEdit && oState.isWithinEditWindow(iNow);
+            oRow.CanDelete = !!oState && oState.canBeDeletedBy(UserId, oScope?.Role ?? null, oScope?.Moderated === true);
 
         });
 
-        await this.applyViewOnceStates(UserId, aRows.filter((oRow) => oStates.get(oRow.ID as string)?.IsViewOnce), oStates);
+        await this.applyViewOnceStates(UserId, aRows.filter((oRow) => oStates.get(oRow.ID as string)?.IsLiveViewOnce), oStates);
 
     }
 
@@ -232,6 +237,18 @@ export class ListingServiceImplementation extends BaseServiceImplementation<Conv
             }
 
         });
+
+    }
+
+
+    private async deleteScopesOf(UserId: string, States: MessageModel[]): Promise<Map<string, DeleteScope>> {
+
+        const aIds = [...new Set(States.map((oState) => oState.ConversationId))];
+        const oRoles = await this.Members.findRoles(UserId, aIds);
+        const aConversations = await this.Conversations.findByIds(aIds);
+        const oModerated = new Map<string, boolean>(aConversations.map((oConversation): [string, boolean] => [oConversation.Id, oConversation.IsModerated]));
+
+        return new Map<string, DeleteScope>(aIds.map((sId): [string, DeleteScope] => [sId, { Role: oRoles.get(sId) ?? null, Moderated: oModerated.get(sId) === true }]));
 
     }
 

@@ -12,6 +12,8 @@ export type RealtimeEvent =
     | { type: 'message.created'; payload: { ConversationId: string; MessageId: string; SenderId: string | null } }
     // Texto ou legenda editados; vai a todos os membros, inclusive ao autor, para atualizar as outras abas.
     | { type: 'message.updated'; payload: { ConversationId: string; MessageId: string } }
+    // Apagada para todos os membros; o front relê a mensagem (texto e anexo já saíram) e a prévia da conversa.
+    | { type: 'message.deleted'; payload: { ConversationId: string; MessageId: string } }
     | { type: 'conversation.read'; payload: { ConversationId: string; UserId: string; LastReadAt: string } }
     | { type: 'conversation.created'; payload: { ConversationId: string } }
     | { type: 'conversation.updated'; payload: { ConversationId: string } }

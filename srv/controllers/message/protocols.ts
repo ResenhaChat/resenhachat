@@ -1,9 +1,11 @@
 import { Request } from '@sap/cds';
 import { Message } from '@models/ChatService';
 import { BaseController, BaseControllerResponse } from '@/controllers/base';
-import { EditMessageInput, SendMessageInput } from '@/services/message';
+import { DeleteMessageInput, EditMessageInput, ForwardMessageInput, SendMessageInput } from '@/services/message';
 
 export interface MessageController extends BaseController<Message> {
     sendMessage(UserId: string, Input: SendMessageInput, Request: Request): Promise<BaseControllerResponse>;
     editMessage(UserId: string, Input: EditMessageInput, Request: Request): Promise<BaseControllerResponse>;
+    deleteMessage(UserId: string, Input: DeleteMessageInput, Request: Request): Promise<BaseControllerResponse>;
+    forwardMessage(UserId: string, Input: ForwardMessageInput, Request: Request): Promise<BaseControllerResponse>;
 }

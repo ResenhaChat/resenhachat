@@ -1,18 +1,35 @@
 import cds from '@sap/cds';
 import { MessageAttachments } from '@models/apps/dflc/resenha/entities';
+import { MEDIA_LIMITS } from '@/constants/media';
+import { MediaStream } from '@/infrastructure/MediaStream';
 import { AttachmentModel } from '@/models/attachment';
-import { AttachmentRepository, ViewOnceAttachment } from './protocols';
+import { AttachmentBinaries, AttachmentRepository, AttachmentSource, ViewOnceAttachment } from './protocols';
 import { BaseRepositoryImplementation } from '../base/implementation';
 
 const VIEW_ONCE_CLEARED_FIELDS = { FileName: null, Thumbnail: null, ThumbnailMimeType: null };
 
 const CONTENT_CLEARED_FIELDS = { Content: null, Thumbnail: null, ThumbnailMimeType: null };
 
+const DELETED_CLEARED_FIELDS = { Content: null, Thumbnail: null, ThumbnailMimeType: null, FileName: null, MimeType: null, Size: null, Width: null, Height: null, DurationSeconds: null };
+
+const MAX_BINARY_BYTES = Math.max(MEDIA_LIMITS.imageMaxBytes, MEDIA_LIMITS.videoMaxBytes, MEDIA_LIMITS.fileMaxBytes, MEDIA_LIMITS.thumbnailMaxBytes);
+
 export class AttachmentRepositoryImplementation extends BaseRepositoryImplementation<AttachmentModel> implements AttachmentRepository {
 
     public async create(Attachment: AttachmentModel): Promise<void> {
 
         await cds.run(INSERT.into(this.getEntity()).entries(Attachment.toEntityObject()));
+
+    }
+
+
+    public async createCopy(Copy: AttachmentModel, Binaries: AttachmentBinaries): Promise<void> {
+
+        await cds.run(INSERT.into(this.getEntity()).entries({
+            ...Copy.toEntityObject(),
+            Content: Binaries.Content,
+            Thumbnail: Binaries.Thumbnail
+        }));
 
     }
 
@@ -46,6 +63,25 @@ export class AttachmentRepositoryImplementation extends BaseRepositoryImplementa
     }
 
 
+    public async findSourceByMessageId(MessageId: string): Promise<AttachmentSource | null> {
+
+        const oRow: Record<string, unknown> | undefined = await cds.run(
+            SELECT.one.from(this.getEntity()).columns(...this.columns(), 'Content', 'Thumbnail').where({ Message_ID: MessageId })
+        );
+
+        if (!oRow) {
+            return null;
+        }
+
+        return {
+            Attachment: this.mapResult([oRow])[0],
+            Content: await this.binaryOf(oRow.Content),
+            Thumbnail: await this.binaryOf(oRow.Thumbnail)
+        };
+
+    }
+
+
     public async hasContent(Id: string): Promise<boolean> {
 
         const oRow = await cds.run(SELECT.one.from(this.getEntity()).columns('ID').where({ ID: Id, Content: { '!=': null } }));
@@ -58,6 +94,13 @@ export class AttachmentRepositoryImplementation extends BaseRepositoryImplementa
     public async clearContent(Id: string): Promise<void> {
 
         await cds.run(UPDATE(this.getEntity()).set(CONTENT_CLEARED_FIELDS).where({ ID: Id }));
+
+    }
+
+
+    public async clearForDeletion(MessageId: string): Promise<void> {
+
+        await cds.run(UPDATE(this.getEntity()).set(DELETED_CLEARED_FIELDS).where({ Message_ID: MessageId }));
 
     }
 
@@ -112,6 +155,31 @@ export class AttachmentRepositoryImplementation extends BaseRepositoryImplementa
     protected mapResult(Rows: unknown[]): AttachmentModel[] {
 
         return AttachmentModel.mapModel(Rows as MessageAttachments);
+
+    }
+
+
+    private async binaryOf(Value: unknown): Promise<Buffer | null> {
+
+        if (Value === null || Value === undefined) {
+            return null;
+        }
+
+        if (Buffer.isBuffer(Value)) {
+            return Value;
+        }
+
+        if (!MediaStream.isStream(Value)) {
+            throw new Error('LargeBinary em formato inesperado.');
+        }
+
+        const oBytes = await MediaStream.readWithin(Value, MAX_BINARY_BYTES);
+
+        if (!oBytes) {
+            throw new Error('LargeBinary acima do limite de mídia.');
+        }
+
+        return oBytes;
 
     }
 

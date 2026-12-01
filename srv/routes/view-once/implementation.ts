@@ -58,7 +58,7 @@ export class ViewOnceRouteImplementation extends BaseRouteImplementation<Message
 
         const aRows = (Array.isArray(Rows) ? Rows : [Rows]) as DeliveredRow[];
 
-        return aRows.filter((oRow) => MediaDelivery.isStreamRow(oRow) && oRow.$mediaViewOnce === true);
+        return aRows.filter((oRow) => MediaDelivery.isStreamRow(oRow) && oRow.$mediaViewOnce === true && !MediaDelivery.isDeletedRow(oRow));
 
     }
 

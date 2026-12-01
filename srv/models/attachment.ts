@@ -26,6 +26,15 @@ export type AttachmentProperties = AuditProperties & {
     UploadedAt?: string;
 };
 
+export type ForwardedCopy = {
+    Id: string;
+    ConversationId: string;
+    UploaderId: string;
+    MessageId: string;
+    UploadedAt: string;
+    HasThumbnail: boolean;
+};
+
 export class AttachmentModel extends BaseModel {
 
     constructor(private readonly properties: AttachmentProperties) { super(); }
@@ -109,19 +118,37 @@ export class AttachmentModel extends BaseModel {
     }
 
 
+    public forwardedTo(Copy: ForwardedCopy): AttachmentModel {
+
+        return AttachmentModel.with({
+            ...this.properties,
+            Id: Copy.Id,
+            ConversationId: Copy.ConversationId,
+            UploaderId: Copy.UploaderId,
+            MessageId: Copy.MessageId,
+            UploadedAt: Copy.UploadedAt,
+            ThumbnailMimeType: Copy.HasThumbnail ? this.properties.ThumbnailMimeType : undefined
+        });
+
+    }
+
+
     public toEntityObject(): MessageAttachment {
 
         return this.cleanEntity({
             ID: this.properties.Id,
             Conversation_ID: this.properties.ConversationId,
             Uploader_ID: this.properties.UploaderId,
+            Message_ID: this.properties.MessageId,
             Kind: this.properties.Kind as MessageAttachment['Kind'],
             MimeType: this.properties.MimeType,
             FileName: this.properties.FileName,
             Size: this.properties.Size,
             Width: this.properties.Width,
             Height: this.properties.Height,
-            DurationSeconds: this.properties.DurationSeconds
+            DurationSeconds: this.properties.DurationSeconds,
+            ThumbnailMimeType: this.properties.ThumbnailMimeType,
+            UploadedAt: this.properties.UploadedAt
         });
 
     }

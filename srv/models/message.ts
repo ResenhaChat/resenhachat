@@ -1,5 +1,6 @@
 import { Message, Messages } from '@models/apps/dflc/resenha/entities';
 import { EDIT_WINDOW_MINUTES } from '@/constants/message-limits';
+import { MODERATOR_ROLES } from '@/constants/members';
 import { AuditProperties, BaseModel } from './base';
 
 const MINUTE_MILLIS = 60 * 1000;
@@ -14,6 +15,7 @@ export type MessageProperties = AuditProperties & {
     Text?: string;
     ReplyToId?: string;
     IsViewOnce: boolean;
+    IsForwarded?: boolean;
     EditedAt?: string;
     DeletedAt?: string;
     SystemKey?: string;
@@ -38,6 +40,7 @@ export class MessageModel extends BaseModel {
             Text: Message.Text ?? undefined,
             ReplyToId: Message.ReplyTo_ID ?? undefined,
             IsViewOnce: Message.IsViewOnce === true,
+            IsForwarded: Message.IsForwarded === true,
             EditedAt: Message.EditedAt ?? undefined,
             DeletedAt: Message.DeletedAt ?? undefined,
             SystemKey: Message.SystemKey ?? undefined,
@@ -57,6 +60,8 @@ export class MessageModel extends BaseModel {
 
     public get IsViewOnce() { return this.properties.IsViewOnce; }
 
+    public get IsForwarded(): boolean { return this.properties.IsForwarded === true; }
+
     public get Text() { return this.properties.Text; }
 
     public get SystemKey(): string | undefined { return this.properties.SystemKey; }
@@ -69,11 +74,24 @@ export class MessageModel extends BaseModel {
 
     public get IsDeleted(): boolean { return !!this.properties.DeletedAt; }
 
+    public get IsLiveViewOnce(): boolean { return this.IsViewOnce && !this.IsDeleted; }
+
     public get AllowsEdit(): boolean { return !this.IsSystem && this.properties.Kind !== 'Audio' && !this.IsViewOnce && !this.IsDeleted; }
 
     public isSentBy(UserId: string): boolean {
 
         return this.SenderId === UserId;
+
+    }
+
+
+    public canBeDeletedBy(UserId: string, Role: string | null, Moderated: boolean): boolean {
+
+        if (this.IsSystem || this.IsDeleted) {
+            return false;
+        }
+
+        return this.isSentBy(UserId) || (Moderated && MODERATOR_ROLES.includes(Role ?? ''));
 
     }
 
@@ -96,6 +114,7 @@ export class MessageModel extends BaseModel {
             Text: this.properties.Text,
             ReplyTo_ID: this.properties.ReplyToId,
             IsViewOnce: this.properties.IsViewOnce,
+            IsForwarded: this.properties.IsForwarded,
             EditedAt: this.properties.EditedAt,
             DeletedAt: this.properties.DeletedAt,
             SystemKey: this.properties.SystemKey,

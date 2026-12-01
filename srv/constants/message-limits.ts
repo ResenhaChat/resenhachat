@@ -3,3 +3,8 @@ export const MESSAGE_LIMITS = {
 } as const;
 
 export const EDIT_WINDOW_MINUTES = 15;
+
+export const FORWARD_LIMITS = {
+    maxTargets: 5,
+    maxPerMinute: 10
+} as const;

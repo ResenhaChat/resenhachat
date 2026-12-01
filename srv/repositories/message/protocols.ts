@@ -6,4 +6,5 @@ export interface MessageRepository extends BaseRepository<MessageModel> {
     createMany(Batch: MessageModel[]): Promise<void>;
     findAccessStates(Ids: string[]): Promise<MessageModel[]>;
     updateText(Id: string, Text: string | null, EditedAt: string): Promise<void>;
+    markDeleted(Id: string, DeletedAt: string): Promise<void>;
 }

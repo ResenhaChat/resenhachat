@@ -75,6 +75,9 @@ export class ConversationModel extends BaseModel {
 
     public get IsGroupOrChannel() { return GROUP_KINDS.includes(this.properties.Kind); }
 
+    /** Dono e admins moderam (apagam mensagens de terceiros) só em grupos, canais e Geral. */
+    public get IsModerated(): boolean { return this.IsGroupOrChannel || this.IsGeneral; }
+
     public get IsPublicChannel() { return this.properties.Kind === 'Channel' && this.IsPublic; }
 
     public toEntityObject(): Conversation {

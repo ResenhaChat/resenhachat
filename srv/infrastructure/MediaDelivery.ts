@@ -39,6 +39,8 @@ const VIEW_ONCE_MARKER = '$mediaViewOnce';
 
 const ATTACHMENT_ID_MARKER = '$mediaAttachmentId';
 
+const MESSAGE_DELETED_MARKER = '$mediaMessageDeleted';
+
 const MESSAGE_ID_MARKER = '$mediaMessageId';
 
 const BATCH_SUFFIX = '/$batch';
@@ -72,6 +74,7 @@ export class MediaDelivery {
         aColumns.push({ ref: ['ID'], as: ATTACHMENT_ID_MARKER } as QueryColumn);
         aColumns.push({ ref: ['Message', 'ID'], as: MESSAGE_ID_MARKER } as QueryColumn);
         aColumns.push({ ref: ['Message', 'IsViewOnce'], as: VIEW_ONCE_MARKER } as QueryColumn);
+        aColumns.push({ ref: ['Message', 'DeletedAt'], as: MESSAGE_DELETED_MARKER } as QueryColumn);
         aColumns.push({ val: oQuery?._propertyAccess ?? '', as: PROPERTY_MARKER } as QueryColumn);
 
     }
@@ -80,6 +83,13 @@ export class MediaDelivery {
     public static isStreamRow(Row: DeliveredRow | undefined): boolean {
 
         return !!Row && STREAM_MARKER in Row;
+
+    }
+
+
+    public static isDeletedRow(Row: DeliveredRow): boolean {
+
+        return !!Row[MESSAGE_DELETED_MARKER];
 
     }
 
