@@ -1,7 +1,7 @@
 import { Request } from '@sap/cds';
 import { Message } from '@models/ChatService';
 import { BaseControllerResponse } from '@/controllers/base';
-import { DeleteMessageInput, EditMessageInput, ForwardMessageInput, MessageService, SendMessageInput } from '@/services/message';
+import { DeleteMessageInput, EditMessageInput, ForwardMessageInput, MessageService, RemoveLinkPreviewInput, SendMessageInput } from '@/services/message';
 import { MessageController } from './protocols';
 import { BaseControllerImplementation } from '../base/implementation';
 
@@ -38,6 +38,13 @@ export class MessageControllerImplementation extends BaseControllerImplementatio
     public async forwardMessage(UserId: string, Input: ForwardMessageInput, Request: Request): Promise<BaseControllerResponse> {
 
         return this.respond(await this.Service.forwardMessage(UserId, Input, Request), 200);
+
+    }
+
+
+    public async removeLinkPreview(UserId: string, Input: RemoveLinkPreviewInput, Request: Request): Promise<BaseControllerResponse> {
+
+        return this.respond(await this.Service.removeLinkPreview(UserId, Input, Request), 200);
 
     }
 

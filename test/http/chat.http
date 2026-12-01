@@ -465,3 +465,53 @@ Authorization: Bearer {{token}}
 ### Quantas mensagens da conversa sao mais novas que esta (0 = a ultima; a lista carrega ate ela; nao membro = 404)
 GET {{chat}}/MessageOffset(Message_ID=b0000000-0000-4000-8000-000000000001)
 Authorization: Bearer {{token}}
+
+### Fixar mensagem (dono/admin em grupo, qualquer um no Direct; ate 3 por conversa; 409 no quarto; aviso do sistema)
+POST {{chat}}/PinMessage
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "Message_ID": "b0000000-0000-4000-8000-000000000001"
+}
+
+### Desafixar (mesmas regras de papel; ja desafixada = 200)
+POST {{chat}}/UnpinMessage
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "Message_ID": "b0000000-0000-4000-8000-000000000001"
+}
+
+### Fixadas da conversa, mais recente primeiro
+GET {{chat}}/Conversations(00000000-0000-4000-8000-000000000001)/Messages?$filter=PinnedAt ne null&$orderby=PinnedAt desc
+Authorization: Bearer {{token}}
+
+### Previa de link (funcao GET; URL bloqueada ou invalida = 400 error.invalidLink; falha de busca = Status Failed)
+GET {{chat}}/PreviewLink(Url='https%3A%2F%2Fexemplo.com%2F')
+Authorization: Bearer {{token}}
+
+### Imagem da previa (token de midia ?mt=, como as outras midias)
+GET {{chat}}/LinkPreviews(00000000-0000-4000-8000-0000000000aa)/Image
+Authorization: Bearer {{token}}
+
+### Enviar com previa desligada antes de enviar (LinkPreview false)
+POST {{chat}}/SendMessage
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "Conversation_ID": "00000000-0000-4000-8000-000000000001",
+    "Text": "Veja https://exemplo.com/ sem previa",
+    "LinkPreview": false
+}
+
+### Remover a previa (so o remetente; a mensagem nao recria a previa depois)
+POST {{chat}}/RemoveLinkPreview
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "Message_ID": "b0000000-0000-4000-8000-000000000001"
+}

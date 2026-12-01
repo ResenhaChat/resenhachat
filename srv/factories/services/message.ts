@@ -12,6 +12,7 @@ import { oMediaServiceFactory } from './media';
 import { oPushServiceFactory } from './push';
 import { oReceiptServiceFactory } from './receipt';
 import { oMentionServiceFactory } from './mention';
+import { oLinkPreviewServiceFactory } from './link-preview';
 
 const makeMessageService = (): MessageService => {
 
@@ -27,7 +28,8 @@ const makeMessageService = (): MessageService => {
         oMessageViewRepositoryFactory,
         oMessageReactionRepositoryFactory,
         oReceiptServiceFactory,
-        oMentionServiceFactory
+        oMentionServiceFactory,
+        oLinkPreviewServiceFactory
     );
 
 };

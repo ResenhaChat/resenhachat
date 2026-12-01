@@ -33,7 +33,7 @@ export class MessageRepositoryImplementation extends BaseRepositoryImplementatio
 
     public async markDeleted(Id: string, DeletedAt: string): Promise<void> {
 
-        await cds.run(UPDATE(this.getEntity()).set({ DeletedAt, Text: null, MentionsAll: false }).where({ ID: Id }));
+        await cds.run(UPDATE(this.getEntity()).set({ DeletedAt, Text: null, MentionsAll: false, PinnedAt: null, PinnedBy_ID: null, LinkPreview_ID: null }).where({ ID: Id }));
 
     }
 
@@ -85,6 +85,40 @@ export class MessageRepositoryImplementation extends BaseRepositoryImplementatio
         );
 
         return Number(oRows[0]?.Total ?? 0);
+
+    }
+
+
+    public async setPin(Id: string, PinnedAt: string | null, PinnedById: string | null): Promise<void> {
+
+        await cds.run(UPDATE(this.getEntity()).set({ PinnedAt, PinnedBy_ID: PinnedById }).where({ ID: Id }));
+
+    }
+
+
+    public async countPinned(ConversationId: string): Promise<number> {
+
+        const oRows: { Total: number }[] = await cds.run(
+            SELECT.from(this.getEntity())
+                .columns('count(*) as Total')
+                .where('Conversation_ID =', ConversationId, 'and PinnedAt is not null')
+        );
+
+        return Number(oRows[0]?.Total ?? 0);
+
+    }
+
+
+    public async setLinkPreview(Id: string, PreviewId: string | null): Promise<void> {
+
+        await cds.run(UPDATE(this.getEntity()).set({ LinkPreview_ID: PreviewId }).where({ ID: Id }));
+
+    }
+
+
+    public async setLinkPreviewDisabled(Id: string, Disabled: boolean): Promise<void> {
+
+        await cds.run(UPDATE(this.getEntity()).set({ LinkPreviewDisabled: Disabled }).where({ ID: Id }));
 
     }
 

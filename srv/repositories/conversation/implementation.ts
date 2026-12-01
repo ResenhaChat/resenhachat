@@ -224,6 +224,14 @@ export class ConversationRepositoryImplementation extends BaseRepositoryImplemen
     }
 
 
+    /** Trava a linha da conversa até o fim da transação: a contagem de fixadas não pode correr em paralelo. */
+    public async lockForPin(Id: string): Promise<void> {
+
+        await cds.run(SELECT.one.from(this.getEntity()).columns('ID').where({ ID: Id }).forUpdate());
+
+    }
+
+
     protected entityName(): string {
 
         return 'Conversations';

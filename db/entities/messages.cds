@@ -7,6 +7,7 @@ using {
 using { apps.dflc.resenha.entities.MessageKind } from '../types/enums';
 using { apps.dflc.resenha.entities.Users } from './users';
 using { apps.dflc.resenha.entities.Conversations } from './conversations';
+using { apps.dflc.resenha.entities.LinkPreviews } from './link-previews';
 
 entity Messages : cuid, managed {
     Conversation : Association to Conversations @mandatory;
@@ -20,6 +21,10 @@ entity Messages : cuid, managed {
     DeletedAt    : Timestamp;
     SystemKey    : String(40);
     SystemArgs   : String(1000);
+    PinnedAt     : Timestamp;
+    PinnedBy     : Association to Users;
+    LinkPreview  : Association to LinkPreviews;
+    LinkPreviewDisabled : Boolean default false;
     Attachment   : Composition of one MessageAttachments
                        on Attachment.Message = $self;
     Reactions    : Composition of many MessageReactions

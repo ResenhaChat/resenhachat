@@ -2,6 +2,7 @@ import cds from '@sap/cds';
 import { SWEEP_FIRST_RUN_MILLIS, SWEEP_INTERVAL_MILLIS } from '@/constants/media';
 import { oMediaServiceFactory } from '@/factories/services/media';
 import { oViewOnceServiceFactory } from '@/factories/services/view-once';
+import { oLinkPreviewServiceFactory } from '@/factories/services/link-preview';
 
 const oLog = cds.log('media');
 
@@ -37,6 +38,23 @@ async function sweepAll(): Promise<void> {
 
     await sweepOrphanUploads();
     await sweepExhaustedViews();
+    await sweepLinkPreviews();
+
+}
+
+
+async function sweepLinkPreviews(): Promise<void> {
+
+    const oResult = await oLinkPreviewServiceFactory.removeStale(new Date());
+
+    if (oResult.isLeft()) {
+        oLog.warn('Limpeza de prévias de links não concluída.', oResult.value.message);
+        return;
+    }
+
+    if (oResult.value > 0) {
+        oLog.info(`Prévias de links removidas: ${oResult.value}.`);
+    }
 
 }
 

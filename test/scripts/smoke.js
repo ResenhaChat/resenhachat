@@ -1020,6 +1020,236 @@ async function searchChecks(sDavi, sAna, sJoao) {
     check('MessageOffset bate com a posicao em toda a lista (createdAt desc, ID desc)', aOffsets.every((iOffset, iIndex) => iOffset === iIndex), { aOffsets, aListIds });
 }
 
+const nodeHttp = require('node:http');
+
+const pinMessage = (sToken, sMessageId) => http('POST', '/service/Chat/PinMessage', sToken, { Message_ID: sMessageId });
+
+const unpinMessage = (sToken, sMessageId) => http('POST', '/service/Chat/UnpinMessage', sToken, { Message_ID: sMessageId });
+
+const removePreview = (sToken, sMessageId) => http('POST', '/service/Chat/RemoveLinkPreview', sToken, { Message_ID: sMessageId });
+
+const previewLink = (sToken, sUrl) => http('GET', `/service/Chat/PreviewLink(Url='${encodeURIComponent(sUrl)}')`, sToken);
+
+const pinnedEvents = (oWs, sMessageId) => oWs.events.filter((oEvent) => oEvent.type === 'message.pinned' && oEvent.payload.MessageId === sMessageId);
+
+const updatedEvents = (oWs, sMessageId) => oWs.events.filter((oEvent) => oEvent.type === 'message.updated' && oEvent.payload.MessageId === sMessageId);
+
+async function getAs(sToken, sLocale, sPath) {
+
+    const oResponse = await fetch(`http://${HOST}${sPath}`, {
+        headers: { Authorization: `Bearer ${sToken}`, 'Accept-Language': sLocale }
+    });
+
+    return { status: oResponse.status, body: await oResponse.json() };
+
+}
+
+async function pinnedIdsOf(sToken, sConversationId) {
+
+    const oResult = await getAs(sToken, 'pt-BR', `/service/Chat/Conversations(${sConversationId})/Messages?$filter=PinnedAt ne null&$orderby=PinnedAt desc&$select=ID`);
+
+    return oResult.body.value.map((oRow) => oRow.ID);
+
+}
+
+async function pinChecks(sDavi, sAna) {
+
+    const oAnaWs = await connect(sAna);
+    const oSent = await sendMessage(sDavi, { Conversation_ID: PROJETO, Text: 'Mensagem para fixar' });
+    const sPinned = oSent.body.ID;
+
+    check('membro comum nao fixa no grupo (403)', (await pinMessage(sAna, sPinned)).status === 403);
+
+    const oOwner = await pinMessage(sDavi, sPinned);
+
+    check('dono fixa no grupo: PinnedAt e PinnedBy', oOwner.status === 200 && !!oOwner.body.PinnedAt && oOwner.body.PinnedBy_ID === DAVI, oOwner.body);
+    check('fixar de novo e idempotente (200)', (await pinMessage(sDavi, sPinned)).status === 200);
+
+    const aSystem = await getAs(sDavi, 'pt-BR', `/service/Chat/Messages?$filter=Conversation_ID eq ${PROJETO} and Kind eq 'System'&$orderby=createdAt desc&$top=1`);
+
+    check('aviso do sistema "fixou uma mensagem"', aSystem.body.value?.[0]?.Text?.includes('fixou uma mensagem'), aSystem.body);
+    check('lista de fixadas traz a mensagem', (await pinnedIdsOf(sDavi, PROJETO)).includes(sPinned));
+
+    const oCanDavi = await getAs(sDavi, 'pt-BR', `/service/Chat/Messages?$filter=ID eq ${sPinned}&$select=ID,CanPin`);
+    const oCanAna = await getAs(sAna, 'pt-BR', `/service/Chat/Messages?$filter=ID eq ${sPinned}&$select=ID,CanPin`);
+
+    check('CanPin: dono true, membro comum false', oCanDavi.body.value[0].CanPin === true && oCanAna.body.value[0].CanPin === false, [oCanDavi.body, oCanAna.body]);
+
+    const oSystemMessage = await getAs(sDavi, 'pt-BR', `/service/Chat/Messages?$filter=Conversation_ID eq ${PROJETO} and Kind eq 'System'&$top=1&$select=ID`);
+
+    check('mensagem de sistema nao pode ser fixada (400)', (await pinMessage(sDavi, oSystemMessage.body.value[0].ID)).status === 400);
+    check('membro comum nao desafixa no grupo (403)', (await unpinMessage(sAna, sPinned)).status === 403);
+
+    await wait(300);
+    check('WS message.pinned Pinned=true chega ao outro membro', pinnedEvents(oAnaWs, sPinned).some((oEvent) => oEvent.payload.Pinned === true), oAnaWs.events);
+
+    const oUnpin = await unpinMessage(sDavi, sPinned);
+
+    check('dono desafixa', oUnpin.status === 200 && !oUnpin.body.PinnedAt, oUnpin.body);
+    await wait(300);
+    check('WS message.pinned Pinned=false ao desafixar', pinnedEvents(oAnaWs, sPinned).some((oEvent) => oEvent.payload.Pinned === false), oAnaWs.events);
+    oAnaWs.socket.close();
+
+    await directPinChecks(sDavi, sAna);
+
+}
+
+async function directPinChecks(sDavi, sAna) {
+
+    const sDirect = (await http('POST', '/service/Chat/StartDirect', sDavi, { User_ID: ANA })).body.ID;
+    const aMessages = [];
+
+    for (let iIndex = 0; iIndex < 4; iIndex += 1) {
+        aMessages.push((await sendMessage(sDavi, { Conversation_ID: sDirect, Text: `Direta ${iIndex}` })).body.ID);
+    }
+
+    check('direto: davi fixa', (await pinMessage(sDavi, aMessages[0])).status === 200);
+    check('direto: ana tambem fixa', (await pinMessage(sAna, aMessages[1])).status === 200);
+    check('direto: terceira fixada', (await pinMessage(sDavi, aMessages[2])).status === 200);
+
+    const oLimit = await pinMessage(sAna, aMessages[3]);
+
+    check('4a fixada no mesmo chat = 409 (pinLimit)', oLimit.status === 409, oLimit.body);
+    check('apagar a mensagem fixada desafixa', (await deleteMessage(sDavi, aMessages[0])).status === 200 && !(await rowOf(sDavi, aMessages[0], 'ID,PinnedAt')).PinnedAt);
+    check('depois de desafixar pela exclusao, cabe outra', (await pinMessage(sDavi, aMessages[3])).status === 200);
+
+    const aPinned = await pinnedIdsOf(sDavi, sDirect);
+
+    check('lista de fixadas ordenada por PinnedAt desc', aPinned.length === 3 && aPinned[0] === aMessages[3], aPinned);
+    check('fixar mensagem apagada e recusado (400)', (await pinMessage(sDavi, aMessages[0])).status === 400);
+
+}
+
+async function startPageServer() {
+
+    const oHits = { page: 0, image: 0, big: 0 };
+    const oPng = await sharp({ create: { width: 40, height: 30, channels: 3, background: '#c33' } }).png().toBuffer();
+    const oServer = nodeHttp.createServer((oRequest, oResponse) => {
+
+        const sPath = oRequest.url.split('?')[0];
+
+        if (sPath === '/page') {
+            oHits.page += 1;
+            oResponse.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+            oResponse.end('<html><head><title>Titulo do HTML</title><meta property="og:title" content="Pagina &amp; teste"><meta property="og:description" content="Descricao do teste"><meta property="og:site_name" content="Site Teste"><meta property="og:image" content="/img.png"></head><body>x</body></html>');
+            return;
+        }
+
+        if (sPath === '/img.png') {
+            oHits.image += 1;
+            oResponse.writeHead(200, { 'Content-Type': 'image/png' });
+            oResponse.end(oPng);
+            return;
+        }
+
+        if (sPath === '/redirect') {
+            oResponse.writeHead(302, { Location: 'http://169.254.169.254/latest/meta-data/' });
+            oResponse.end();
+            return;
+        }
+
+        if (sPath === '/big') {
+            oHits.big += 1;
+            oResponse.writeHead(200, { 'Content-Type': 'text/html' });
+            oResponse.end(`<html><head><meta property="og:title" content="Grande"></head><body>${'a'.repeat(600 * 1024)}</body></html>`);
+            return;
+        }
+
+        oResponse.writeHead(404);
+        oResponse.end();
+
+    });
+
+    await new Promise((resolve) => oServer.listen(0, '127.0.0.1', resolve));
+
+    return { Server: oServer, Port: oServer.address().port, Hits: oHits };
+
+}
+
+async function linkPreviewChecks(sDavi, sAna, sJoao) {
+
+    const oPage = await startPageServer();
+    const sBase = `http://127.0.0.1:${oPage.Port}`;
+    const oAnaWs = await connect(sAna);
+
+    for (const sBadUrl of ['http://169.254.169.254/latest/meta-data/', 'http://[::ffff:169.254.169.254]/', 'http://10.0.0.1/', 'ftp://127.0.0.1/x', 'https://usuario:senha@exemplo.com/']) {
+        const oBad = await previewLink(sDavi, sBadUrl);
+        check(`PreviewLink recusa ${sBadUrl} (400 invalidLink)`, oBad.status === 400 && oBad.body.error.message.length > 0, oBad);
+    }
+
+    const oFirst = await previewLink(sDavi, `${sBase}/page`);
+
+    check('PreviewLink: titulo, descricao, site e status Ok', oFirst.status === 200 && oFirst.body.Status === 'Ok' && oFirst.body.Title === 'Pagina & teste'
+        && oFirst.body.Description === 'Descricao do teste' && oFirst.body.SiteName === 'Site Teste' && oFirst.body.HasImage === true, oFirst.body);
+
+    const iPageHits = oPage.Hits.page;
+    const oSecond = await previewLink(sDavi, `${sBase}/page`);
+
+    check('segunda chamada vem do cache (site nao e acessado de novo)', oSecond.body.ID === oFirst.body.ID && oPage.Hits.page === iPageHits, oSecond.body);
+
+    const oImage = await raw('GET', `/service/Chat/LinkPreviews(${oFirst.body.ID})/Image`, sDavi);
+
+    check('imagem da previa recodificada em webp', oImage.status === 200 && oImage.buffer.subarray(0, 4).toString() === 'RIFF' && oImage.buffer.subarray(8, 12).toString() === 'WEBP', oImage.status);
+    check('imagem com nosniff e cache de midia', oImage.headers.get('x-content-type-options') === 'nosniff' && oImage.headers.get('cache-control') === CACHE_HEADER, [...oImage.headers.entries()]);
+
+    const oRedirect = await previewLink(sDavi, `${sBase}/redirect`);
+
+    check('redirect para endereco de metadados recusado (400)', oRedirect.status === 400, oRedirect.body);
+
+    const oBig = await previewLink(sDavi, `${sBase}/big`);
+
+    check('HTML acima de 512 KB abortado (Failed)', oBig.status === 200 && oBig.body.Status === 'Failed', oBig.body);
+
+    const oOther = await getAs(sJoao, 'pt-BR', `/service/Chat/LinkPreviews(${oFirst.body.ID})`);
+
+    check('outro usuario sem mensagem nao le a previa (404)', oOther.status === 404, oOther.body);
+    check('quem pediu a previa le (200)', (await getAs(sDavi, 'pt-BR', `/service/Chat/LinkPreviews(${oFirst.body.ID})`)).status === 200);
+    check('ana, que nao pediu nem recebeu a mensagem, segue sem leitura (404)', (await getAs(sAna, 'pt-BR', `/service/Chat/LinkPreviews(${oFirst.body.ID})`)).status === 404);
+    const oJoaoAsks = await previewLink(sJoao, `${sBase}/page`);
+    check('joao pede a mesma URL: recebe a mesma previa', oJoaoAsks.status === 200 && oJoaoAsks.body.ID === oFirst.body.ID, oJoaoAsks.body);
+    check('depois do pedido, joao le a previa (200)', (await getAs(sJoao, 'pt-BR', `/service/Chat/LinkPreviews(${oFirst.body.ID})`)).status === 200);
+    check('depois do pedido, joao le a imagem (200)', (await raw('GET', `/service/Chat/LinkPreviews(${oFirst.body.ID})/Image`, sJoao)).status === 200);
+
+    const sDirect = (await http('POST', '/service/Chat/StartDirect', sDavi, { User_ID: ANA })).body.ID;
+    const oSent = await sendMessage(sDavi, { Conversation_ID: sDirect, Text: `Veja ${sBase}/page?v=send` });
+    const sLinked = oSent.body.ID;
+
+    await waitFor(() => updatedEvents(oAnaWs, sLinked).length > 0);
+    check('envio com previa: message.updated chega ao outro membro', updatedEvents(oAnaWs, sLinked).length > 0, oAnaWs.events);
+
+    const oLinked = await getAs(sAna, 'pt-BR', `/service/Chat/Messages?$filter=ID eq ${sLinked}&$select=ID&$expand=LinkPreview($select=Title,Status)`);
+
+    check('mensagem traz a previa ligada em background', oLinked.body.value[0]?.LinkPreview?.Title === 'Pagina & teste', oLinked.body);
+
+    const oOff = await sendMessage(sDavi, { Conversation_ID: sDirect, Text: `Sem previa ${sBase}/page?v=off`, LinkPreview: false });
+
+    await wait(400);
+    check('LinkPreview=false nao gera previa', !(await rowOf(sDavi, oOff.body.ID, 'ID,LinkPreview_ID')).LinkPreview_ID && updatedEvents(oAnaWs, oOff.body.ID).length === 0);
+
+    check('quem nao enviou nao remove a previa (403)', (await removePreview(sAna, sLinked)).status === 403);
+
+    const oRemoved = await removePreview(sDavi, sLinked);
+
+    check('remetente remove a previa: nula', oRemoved.status === 200 && !oRemoved.body.LinkPreview_ID, oRemoved.body);
+
+    const oEdited = await editMessage(sDavi, { Message_ID: sLinked, Text: `Editada ${sBase}/page?v=edit` });
+
+    await wait(400);
+    check('editar nao recria a previa removida', oEdited.status === 200 && !(await rowOf(sDavi, sLinked, 'ID,LinkPreview_ID')).LinkPreview_ID);
+
+    oAnaWs.socket.close();
+    oPage.Server.close();
+
+}
+
+async function waitFor(fCondition, iAttempts = 40) {
+
+    for (let iAttempt = 0; iAttempt < iAttempts && !fCondition(); iAttempt += 1) {
+        await wait(100);
+    }
+
+}
+
 (async () => {
     const sDavi = await login('davi');
     const sAna = await login('ana@resenha.dev');
@@ -1196,5 +1426,7 @@ async function searchChecks(sDavi, sAna, sJoao) {
     await receiptChecks(sDavi, sAna, sJoao, oReg.body.AccessToken);
     await mentionChecks(sDavi, sAna, sJoao);
     await searchChecks(sDavi, sAna, sJoao);
+    await pinChecks(sDavi, sAna);
+    await linkPreviewChecks(sDavi, sAna, sJoao);
     process.exit(process.exitCode || 0);
 })().catch((oError) => { console.error(oError); process.exit(1); });

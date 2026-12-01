@@ -10,6 +10,7 @@ export type SendMessageInput = {
     ReplyTo_ID?: string;
     Upload_ID?: string;
     IsViewOnce?: boolean;
+    LinkPreview?: boolean;
 };
 
 export type EditMessageInput = {
@@ -18,6 +19,10 @@ export type EditMessageInput = {
 };
 
 export type DeleteMessageInput = {
+    Message_ID?: string;
+};
+
+export type RemoveLinkPreviewInput = {
     Message_ID?: string;
 };
 
@@ -31,4 +36,5 @@ export interface MessageService extends BaseService<Message> {
     editMessage(UserId: string, Input: EditMessageInput, Request: Request): Promise<Either<AbstractError, Message>>;
     deleteMessage(UserId: string, Input: DeleteMessageInput, Request: Request): Promise<Either<AbstractError, Message>>;
     forwardMessage(UserId: string, Input: ForwardMessageInput, Request: Request): Promise<Either<AbstractError, number>>;
+    removeLinkPreview(UserId: string, Input: RemoveLinkPreviewInput, Request: Request): Promise<Either<AbstractError, Message>>;
 }

@@ -1,7 +1,7 @@
 import { Request } from '@sap/cds';
 import { Either, left, right } from '@sweet-monads/either';
 import { Message } from '@models/ChatService';
-import { AbstractError, PermissionDenied, TooManyRequestsError, ValidationError } from '@/errors';
+import { AbstractError, NotFoundError, PermissionDenied, TooManyRequestsError, ValidationError } from '@/errors';
 import { LAST_MESSAGE_PREVIEW_LENGTH, SYSTEM_MESSAGE_LOCALE } from '@/constants/conversations';
 import { EDIT_WINDOW_MINUTES, FORWARD_LIMITS } from '@/constants/message-limits';
 import { Messages } from '@/infrastructure/Messages';
@@ -16,6 +16,8 @@ import { AttachmentRepository, AttachmentSource } from '@/repositories/attachmen
 import { ConversationMemberRepository } from '@/repositories/conversation-member';
 import { ConversationRepository } from '@/repositories/conversation';
 import { MessageRepository } from '@/repositories/message';
+import { LinkUrl } from '@/infrastructure/LinkUrl';
+import { LinkPreviewService, PreviewLookup } from '@/services/link-preview';
 import { MessageReactionRepository } from '@/repositories/message-reaction';
 import { MessageViewRepository } from '@/repositories/message-view';
 import { RealtimeEvent } from '@/realtime/events';
@@ -25,7 +27,7 @@ import { MediaService } from '@/services/media';
 import { MentionService } from '@/services/mention';
 import { PushService } from '@/services/push';
 import { ReceiptService } from '@/services/receipt';
-import { DeleteMessageInput, EditMessageInput, ForwardMessageInput, MessageService, SendMessageInput } from './protocols';
+import { DeleteMessageInput, EditMessageInput, ForwardMessageInput, MessageService, RemoveLinkPreviewInput, SendMessageInput } from './protocols';
 import { BaseServiceImplementation } from '../base/implementation';
 
 type LastMessage = {
@@ -44,6 +46,8 @@ type MessageDraft = {
     IsViewOnce: boolean;
     IsForwarded: boolean;
     Mentions: MentionTargets;
+    LinkPreviewId?: string | null;
+    LinkPreviewDisabled?: boolean;
 };
 
 const TEXT_KIND = 'Text';
@@ -66,7 +70,8 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
         private readonly Views: MessageViewRepository,
         private readonly Reactions: MessageReactionRepository,
         private readonly Receipts: ReceiptService,
-        private readonly Mentions: MentionService
+        private readonly Mentions: MentionService,
+        private readonly LinkPreviews: LinkPreviewService
     ) {
 
         super();
@@ -109,7 +114,13 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
 
             const sMessageId = this.generateUUID();
             const oMentions = await this.Mentions.resolve(sConversationId, UserId, MessageText.normalize(Input.Text), sMessageId);
-            const oMessage = await this.store(this.draftOf(sMessageId, UserId, Input, oUpload.value, oMentions), oUpload.value);
+            const oPreview = await this.previewOf(Input);
+            const oDraft: MessageDraft = {
+                ...this.draftOf(sMessageId, UserId, Input, oUpload.value, oMentions),
+                LinkPreviewId: oPreview.PreviewId,
+                LinkPreviewDisabled: Input.LinkPreview === false
+            };
+            const oMessage = await this.store(oDraft, oUpload.value);
 
             if (oUpload.value) {
 
@@ -122,6 +133,10 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
             }
 
             await this.publishCreated(Request, oMessage, oMentions);
+
+            if (oPreview.Pending) {
+                this.LinkPreviews.refreshLater(Request, oMessage.Id, oDraft.Text, UserId);
+            }
 
             return right(oMessage.toEntityObject() as Message);
 
@@ -236,11 +251,58 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
 
             for (const oMessage of aForwarded) {
                 await this.publishCreated(Request, oMessage, NO_MENTIONS);
+                this.scheduleForwardedPreview(Request, UserId, oMessage, oSource.value);
             }
 
             return right(aForwarded.length);
 
         });
+
+    }
+
+
+    public async removeLinkPreview(UserId: string, Input: RemoveLinkPreviewInput, Request: Request): Promise<Either<AbstractError, Message>> {
+
+        return this.execute(async () => {
+
+            const oFound = await this.Access.requireMemberMessage(UserId, Input.Message_ID);
+
+            if (oFound.isLeft()) {
+                return left(oFound.value);
+            }
+
+            const oMessage = oFound.value.Message;
+
+            if (!oMessage.isSentBy(UserId)) {
+                return left(new PermissionDenied('error.previewNotOwner'));
+            }
+
+            await this.Repository.setLinkPreview(oMessage.Id, null);
+            await this.Repository.setLinkPreviewDisabled(oMessage.Id, true);
+            await this.publishToMembers(Request, oMessage.ConversationId, {
+                type: 'message.updated',
+                payload: { ConversationId: oMessage.ConversationId, MessageId: oMessage.Id }
+            });
+
+            const oSaved = await this.Repository.findById(oMessage.Id);
+
+            if (!oSaved) {
+                return left(new NotFoundError('error.messageNotFound'));
+            }
+
+            return right(oSaved.toEntityObject() as Message);
+
+        });
+
+    }
+
+
+    /** Cópia sem prévia (a origem não tinha ou ainda buscava) tenta a sua própria, salvo se a origem teve a prévia removida. */
+    private scheduleForwardedPreview(Request: Request, UserId: string, Copy: MessageModel, Source: MessageModel): void {
+
+        if (!Copy.LinkPreviewId && !Source.LinkPreviewDisabled) {
+            this.LinkPreviews.refreshLater(Request, Copy.Id, Copy.Text ?? '', UserId);
+        }
 
     }
 
@@ -329,6 +391,35 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
     }
 
 
+    /** Prévia da primeira URL: só recalcula quando a URL mudou (ou sumiu) e o autor não a removeu antes. */
+    private async relinkPreview(Message: MessageModel, Text: string, Request: Request): Promise<void> {
+
+        if (Message.LinkPreviewDisabled || LinkUrl.firstIn(Message.Text ?? '') === LinkUrl.firstIn(Text)) {
+            return;
+        }
+
+        const oPreview = await this.LinkPreviews.lookupFor(Text);
+
+        await this.Repository.setLinkPreview(Message.Id, oPreview.PreviewId);
+
+        if (oPreview.Pending) {
+            this.LinkPreviews.refreshLater(Request, Message.Id, Text, Message.SenderId ?? '');
+        }
+
+    }
+
+
+    private async previewOf(Input: SendMessageInput): Promise<PreviewLookup> {
+
+        if (Input.LinkPreview === false || Input.IsViewOnce) {
+            return { PreviewId: null, Pending: false };
+        }
+
+        return this.LinkPreviews.lookupFor(MessageText.normalize(Input.Text));
+
+    }
+
+
     private async applyEdit(Message: MessageModel, Text: string, Request: Request): Promise<void> {
 
         const oMentions = await this.Mentions.resolve(Message.ConversationId, Message.SenderId as string, Text, Message.Id);
@@ -336,6 +427,7 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
         await this.Repository.updateText(Message.Id, Text || null, new Date().toISOString(), oMentions.All);
         await this.Mentions.replaceFor(Message.Id, oMentions);
         await this.refreshLastMessage(Message, Text);
+        await this.relinkPreview(Message, Text, Request);
         await this.publishToMembers(Request, Message.ConversationId, {
             type: 'message.updated',
             payload: { ConversationId: Message.ConversationId, MessageId: Message.Id }
@@ -494,7 +586,8 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
             Text: MessageText.normalize(Source.Text),
             IsViewOnce: false,
             IsForwarded: true,
-            Mentions: NO_MENTIONS
+            Mentions: NO_MENTIONS,
+            LinkPreviewId: Source.LinkPreviewId
         }, oCopy);
 
         if (Media && oCopy) {
@@ -547,7 +640,9 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
             ReplyToId: Draft.ReplyToId,
             IsViewOnce: Draft.IsViewOnce,
             IsForwarded: Draft.IsForwarded,
-            MentionsAll: Draft.Mentions.All
+            MentionsAll: Draft.Mentions.All,
+            LinkPreviewId: Draft.LinkPreviewId ?? undefined,
+            LinkPreviewDisabled: Draft.LinkPreviewDisabled === true
         }));
 
         if (Draft.Mentions.UserIds.length) {

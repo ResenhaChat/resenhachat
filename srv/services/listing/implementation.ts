@@ -169,6 +169,7 @@ export class ListingServiceImplementation extends BaseServiceImplementation<Conv
 
             oRow.CanEdit = !!oState && oState.isSentBy(UserId) && oState.AllowsEdit && oState.isWithinEditWindow(iNow);
             oRow.CanDelete = !!oState && oState.canBeDeletedBy(UserId, oScope?.Role ?? null, oScope?.Moderated === true);
+            oRow.CanPin = !!oState && !!oScope?.Role && oState.canBePinnedBy(oScope.Role, oScope.Moderated);
 
         });
 

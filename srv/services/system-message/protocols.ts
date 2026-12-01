@@ -14,7 +14,8 @@ export type SystemMessageKey =
     | 'system.nameChanged'
     | 'system.descriptionChanged'
     | 'system.photoChanged'
-    | 'system.photoRemoved';
+    | 'system.photoRemoved'
+    | 'system.messagePinned';
 
 export type SystemEvent = {
     Key: SystemMessageKey;

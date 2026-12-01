@@ -13,3 +13,7 @@ export const REACTION_LIMITS = {
     maxEmojiLength: 16,
     maxPerMinute: 60
 } as const;
+
+export const PIN_LIMITS = {
+    maxPinned: 3
+} as const;

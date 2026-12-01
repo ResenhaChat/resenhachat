@@ -17,6 +17,8 @@ import { oViewOnceRouteFactory } from './view-once';
 import { oReactionRouteFactory } from './reaction';
 import { oReceiptRouteFactory } from './receipt';
 import { oSearchRouteFactory } from './search';
+import { oPinRouteFactory } from './pin';
+import { oLinkPreviewRouteFactory } from './link-preview';
 
 const makeMainRoute = (): MainRoute => {
 
@@ -37,7 +39,9 @@ const makeMainRoute = (): MainRoute => {
         oMediaRouteFactory,
         oReactionRouteFactory,
         oReceiptRouteFactory,
-        oSearchRouteFactory
+        oSearchRouteFactory,
+        oPinRouteFactory,
+        oLinkPreviewRouteFactory
     ]);
 
 };

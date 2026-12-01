@@ -164,6 +164,8 @@ service ChatService {
             ReplyTo      : redirected to Messages,
             Attachment   : redirected to Attachments,
             ReactionCounts : redirected to ReactionCounts,
+            PinnedBy     : redirected to People,
+            LinkPreview  : redirected to LinkPreviews,
             virtual ViewedByMe : Boolean,
             virtual ViewCount  : Integer,
             virtual IsExpired  : Boolean,
@@ -172,7 +174,8 @@ service ChatService {
             virtual MyReaction : String(16),
             virtual ReceiptStatus : String(10),
             virtual MentionsMe : Boolean,
-            virtual ConversationTitle : String(80)
+            virtual ConversationTitle : String(80),
+            virtual CanPin    : Boolean
         } excluding {
             Reactions,
             Views,
@@ -257,8 +260,31 @@ service ChatService {
             ThumbnailMimeType
         };
 
+    /** Prévia de link: quem pediu a prévia (PreviewLink ou envio) lê; quem tem mensagem visível com ela também. O stream Image segue a mesma regra. */
+    @readonly
+    @restrict: [{
+        grant: 'READ',
+        where: 'ID in (select r.Preview_ID from apps.dflc.resenha.entities.LinkPreviewRequests as r where r.User_ID = $user) or ID in (select m.LinkPreview_ID from apps.dflc.resenha.entities.Messages as m where m.DeletedAt is null and m.LinkPreview_ID is not null and exists m.Conversation.Members[User.ID = $user])'
+    }]
+    entity LinkPreviews  as
+        projection on entities.LinkPreviews {
+            ID,
+            Url,
+            Title,
+            Description,
+            SiteName,
+            Image,
+            ImageMimeType,
+            Status,
+            (case when ImageMimeType is not null then true else false end) as HasImage : Boolean
+        };
+
     action CreateUpload(Conversation_ID: UUID, Kind: String(10), MimeType: String(100), FileName: String(255), Size: Integer, Width: Integer, Height: Integer, DurationSeconds: Integer) returns Uploads;
-    action SendMessage(Conversation_ID: UUID, Text: String(4000), ReplyTo_ID: UUID, Upload_ID: UUID, IsViewOnce: Boolean) returns Messages;
+    action SendMessage(Conversation_ID: UUID, Text: String(4000), ReplyTo_ID: UUID, Upload_ID: UUID, IsViewOnce: Boolean, LinkPreview: Boolean) returns Messages;
+    action PinMessage(Message_ID: UUID) returns Messages;
+    action UnpinMessage(Message_ID: UUID) returns Messages;
+    action RemoveLinkPreview(Message_ID: UUID) returns Messages;
+    function PreviewLink(Url: String(2000)) returns LinkPreviews;
     action EditMessage(Message_ID: UUID, Text: String(4000)) returns Messages;
     action DeleteMessage(Message_ID: UUID) returns Messages;
     action ForwardMessage(Message_ID: UUID, ConversationIds: many UUID) returns Integer;

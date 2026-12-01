@@ -11,4 +11,5 @@ export interface ConversationRepository extends BaseRepository<ConversationModel
     countUnread(UserId: string, ConversationIds: string[]): Promise<Map<string, number>>;
     countUnreadMentions(UserId: string, ConversationIds: string[]): Promise<Map<string, number>>;
     bumpAvatarVersion(Id: string): Promise<void>;
+    lockForPin(Id: string): Promise<void>;
 }

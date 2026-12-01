@@ -65,7 +65,7 @@ export const FILE_NAME_TRAILING_PATTERN = /[. ]+$/;
 
 export const MIME_TYPE_PATTERN = /^[a-z0-9][a-z0-9!#$&^_.+-]*\/[a-z0-9][a-z0-9!#$&^_.+-]*$/i;
 
-export const MEDIA_READ_PATH_PATTERN = /^\/service\/Chat\/.+\/(Avatar|Content|Thumbnail)(\/\$value)?$/;
+export const MEDIA_READ_PATH_PATTERN = /^\/service\/Chat\/.+\/(Avatar|Content|Thumbnail|Image)(\/\$value)?$/;
 
 export const MEDIA_TOKEN_PARAM_PATTERN = /([?&])mt=[^&]*(&|$)/;
 

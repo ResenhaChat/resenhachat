@@ -19,6 +19,8 @@ export type RealtimeEvent =
     | { type: 'conversation.delivered'; payload: { ConversationId: string; UserIds: string[]; LastDeliveredAt: string } }
     // Reação criada, trocada ou removida; vai a todos os membros. O front relê a mensagem e a contagem de reações.
     | { type: 'message.reacted'; payload: { ConversationId: string; MessageId: string } }
+    // Fixada ou desafixada; vai a todos os membros. O front relê a lista de fixadas da conversa.
+    | { type: 'message.pinned'; payload: { ConversationId: string; MessageId: string; Pinned: boolean } }
     | { type: 'conversation.created'; payload: { ConversationId: string } }
     | { type: 'conversation.updated'; payload: { ConversationId: string } }
     | { type: 'user.updated'; payload: { UserId: string } }

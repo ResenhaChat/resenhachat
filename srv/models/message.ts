@@ -21,6 +21,10 @@ export type MessageProperties = AuditProperties & {
     DeletedAt?: string;
     SystemKey?: string;
     SystemArgs?: string;
+    PinnedAt?: string;
+    PinnedById?: string;
+    LinkPreviewId?: string;
+    LinkPreviewDisabled?: boolean;
 };
 
 export class MessageModel extends BaseModel {
@@ -47,6 +51,10 @@ export class MessageModel extends BaseModel {
             DeletedAt: Message.DeletedAt ?? undefined,
             SystemKey: Message.SystemKey ?? undefined,
             SystemArgs: Message.SystemArgs ?? undefined,
+            PinnedAt: Message.PinnedAt ?? undefined,
+            PinnedById: Message.PinnedBy_ID ?? undefined,
+            LinkPreviewId: Message.LinkPreview_ID ?? undefined,
+            LinkPreviewDisabled: Message.LinkPreviewDisabled === true,
             ...this.retrieveAudit(Message)
         }));
 
@@ -80,7 +88,16 @@ export class MessageModel extends BaseModel {
 
     public get IsLiveViewOnce(): boolean { return this.IsViewOnce && !this.IsDeleted; }
 
+    public get IsPinned(): boolean { return !!this.properties.PinnedAt; }
+
+    public get LinkPreviewId(): string | undefined { return this.properties.LinkPreviewId; }
+
+    public get LinkPreviewDisabled(): boolean { return this.properties.LinkPreviewDisabled === true; }
+
     public get AllowsEdit(): boolean { return !this.IsSystem && this.properties.Kind !== 'Audio' && !this.IsViewOnce && !this.IsDeleted; }
+
+    /** Só mensagem de usuário, visível e que não é view-once pode ser fixada. */
+    public get AllowsPin(): boolean { return !this.IsSystem && !this.IsDeleted && !this.IsViewOnce; }
 
     public isSentBy(UserId: string): boolean {
 
@@ -96,6 +113,21 @@ export class MessageModel extends BaseModel {
         }
 
         return this.isSentBy(UserId) || (Moderated && MODERATOR_ROLES.includes(Role ?? ''));
+
+    }
+
+
+    /** Fixar exige mensagem fixável e papel suficiente (em conversa moderada, só dono e admins). */
+    public canBePinnedBy(Role: string | null, Moderated: boolean): boolean {
+
+        return this.AllowsPin && this.canManagePinsBy(Role, Moderated);
+
+    }
+
+
+    public canManagePinsBy(Role: string | null, Moderated: boolean): boolean {
+
+        return !Moderated || MODERATOR_ROLES.includes(Role ?? '');
 
     }
 
@@ -124,6 +156,10 @@ export class MessageModel extends BaseModel {
             DeletedAt: this.properties.DeletedAt,
             SystemKey: this.properties.SystemKey,
             SystemArgs: this.properties.SystemArgs,
+            PinnedAt: this.properties.PinnedAt,
+            PinnedBy_ID: this.properties.PinnedById,
+            LinkPreview_ID: this.properties.LinkPreviewId,
+            LinkPreviewDisabled: this.properties.LinkPreviewDisabled,
             ...this.auditEntityObject(this.properties)
         });
 

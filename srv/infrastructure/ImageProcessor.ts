@@ -1,5 +1,6 @@
 import sharp, { Metadata, Sharp } from 'sharp';
 import { AVATAR_QUALITY, IMAGE_FORMATS, IMAGE_OUTPUT_MIME, IMAGE_OUTPUT_QUALITY, MEDIA_LIMITS, THUMBNAIL_QUALITY } from '@/constants/media';
+import { LINK_PREVIEW } from '@/constants/link-preview';
 
 sharp.cache(false);
 sharp.concurrency(1);
@@ -76,6 +77,34 @@ export class ImageProcessor {
                 .rotate()
                 .resize(MEDIA_LIMITS.avatarDimension, MEDIA_LIMITS.avatarDimension, { fit: 'cover' })
                 .webp({ quality: AVATAR_QUALITY })
+                .toBuffer();
+
+        } catch {
+
+            return null;
+
+        }
+
+    }
+
+
+    /** Prévia de link: primeiro quadro, webp com largura máxima de LINK_PREVIEW.imageMaxWidth, sem metadados. */
+    public static async linkPreview(Source: Buffer, MimeType: string): Promise<Buffer | null> {
+
+        try {
+
+            const sFormat = IMAGE_FORMATS[MimeType];
+            const oImage = sharp(Source, { failOn: 'error', limitInputPixels: LINK_PREVIEW.maxInputPixels });
+            const oMetadata = await oImage.metadata();
+
+            if (!sFormat || oMetadata.format !== sFormat || !oMetadata.width || !oMetadata.height) {
+                return null;
+            }
+
+            return await oImage.clone()
+                .rotate()
+                .resize({ width: LINK_PREVIEW.imageMaxWidth, fit: 'inside', withoutEnlargement: true })
+                .webp({ quality: LINK_PREVIEW.imageQuality })
                 .toBuffer();
 
         } catch {

@@ -1,7 +1,7 @@
 import { ApplicationService, Request } from '@sap/cds';
 import { Message } from '@models/ChatService';
 import { MessageController } from '@/controllers/message';
-import { DeleteMessageInput, EditMessageInput, ForwardMessageInput, SendMessageInput } from '@/services/message';
+import { DeleteMessageInput, EditMessageInput, ForwardMessageInput, RemoveLinkPreviewInput, SendMessageInput } from '@/services/message';
 import { MessageRoute } from './protocols';
 import { BaseRouteImplementation } from '../base/implementation';
 
@@ -20,6 +20,7 @@ export class MessageRouteImplementation extends BaseRouteImplementation<Message>
         Service.on('EditMessage', this.editMessage.bind(this));
         Service.on('DeleteMessage', this.deleteMessage.bind(this));
         Service.on('ForwardMessage', this.forwardMessage.bind(this));
+        Service.on('RemoveLinkPreview', this.removeLinkPreview.bind(this));
 
     }
 
@@ -41,6 +42,13 @@ export class MessageRouteImplementation extends BaseRouteImplementation<Message>
     private async deleteMessage(Request: Request): Promise<unknown> {
 
         return this.resultOf(Request, await this.Controller.deleteMessage(Request.user.id, Request.data as DeleteMessageInput, Request));
+
+    }
+
+
+    private async removeLinkPreview(Request: Request): Promise<unknown> {
+
+        return this.resultOf(Request, await this.Controller.removeLinkPreview(Request.user.id, Request.data as RemoveLinkPreviewInput, Request));
 
     }
 
