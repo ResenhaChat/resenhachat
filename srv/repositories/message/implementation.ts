@@ -24,16 +24,16 @@ export class MessageRepositoryImplementation extends BaseRepositoryImplementatio
     }
 
 
-    public async updateText(Id: string, Text: string | null, EditedAt: string): Promise<void> {
+    public async updateText(Id: string, Text: string | null, EditedAt: string, MentionsAll: boolean): Promise<void> {
 
-        await cds.run(UPDATE(this.getEntity()).set({ Text, EditedAt }).where({ ID: Id }));
+        await cds.run(UPDATE(this.getEntity()).set({ Text, EditedAt, MentionsAll }).where({ ID: Id }));
 
     }
 
 
     public async markDeleted(Id: string, DeletedAt: string): Promise<void> {
 
-        await cds.run(UPDATE(this.getEntity()).set({ DeletedAt, Text: null }).where({ ID: Id }));
+        await cds.run(UPDATE(this.getEntity()).set({ DeletedAt, Text: null, MentionsAll: false }).where({ ID: Id }));
 
     }
 
@@ -60,11 +60,31 @@ export class MessageRepositoryImplementation extends BaseRepositoryImplementatio
 
         const oRows = await cds.run(
             SELECT.from(this.getEntity())
-                .columns('ID', 'Conversation_ID', 'Sender_ID', 'Kind', 'IsViewOnce', 'DeletedAt', 'createdAt')
+                .columns('ID', 'Conversation_ID', 'Sender_ID', 'Kind', 'IsViewOnce', 'MentionsAll', 'DeletedAt', 'createdAt')
                 .where({ ID: { in: Ids } })
         );
 
         return this.mapResult(oRows);
+
+    }
+
+
+    /** Mensagens da conversa que vêm antes desta na ordem createdAt desc, ID desc (empate de createdAt desempata pelo ID). */
+    public async countNewerThan(ConversationId: string, CreatedAt: string, MessageId: string): Promise<number> {
+
+        const oRows: { Total: number }[] = await cds.run(
+            SELECT.from(this.getEntity())
+                .columns('count(*) as Total')
+                .where(
+                    'Conversation_ID =', ConversationId,
+                    'and (createdAt >', CreatedAt,
+                    'or (createdAt =', CreatedAt,
+                    'and ID >', MessageId,
+                    '))'
+                )
+        );
+
+        return Number(oRows[0]?.Total ?? 0);
 
     }
 

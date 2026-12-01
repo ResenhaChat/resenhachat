@@ -10,6 +10,7 @@ import { AttachmentRepository } from '@/repositories/attachment';
 import { MessageViewModel } from '@/models/message-view';
 import { UserModel } from '@/models/user';
 import { MessageReactionRepository } from '@/repositories/message-reaction';
+import { MessageMentionRepository } from '@/repositories/message-mention';
 import { UserRepository } from '@/repositories/user';
 import { ReceiptService } from '@/services/receipt';
 import { ListingService } from './protocols';
@@ -49,7 +50,8 @@ export class ListingServiceImplementation extends BaseServiceImplementation<Conv
         private readonly Views: MessageViewRepository,
         private readonly Attachments: AttachmentRepository,
         private readonly Reactions: MessageReactionRepository,
-        private readonly Receipts: ReceiptService
+        private readonly Receipts: ReceiptService,
+        private readonly Mentions: MessageMentionRepository
     ) {
 
         super();
@@ -63,12 +65,13 @@ export class ListingServiceImplementation extends BaseServiceImplementation<Conv
         const aIds = aRows.map((oRow) => oRow.ID as string);
         const oSummaries = await this.summarize(UserId, aIds);
         const oUnread = await this.Conversations.countUnread(UserId, aIds);
+        const oMentions = await this.Conversations.countUnreadMentions(UserId, aIds);
 
         aRows.forEach((oRow) => {
 
             const sId = oRow.ID as string;
 
-            Object.assign(oRow, this.summaryOf(oSummaries, sId), { UnreadCount: oUnread.get(sId) ?? 0 });
+            Object.assign(oRow, this.summaryOf(oSummaries, sId), { UnreadCount: oUnread.get(sId) ?? 0, UnreadMentionCount: oMentions.get(sId) ?? 0 });
 
         });
 
@@ -81,6 +84,7 @@ export class ListingServiceImplementation extends BaseServiceImplementation<Conv
         const aIds = aRows.map((oRow) => oRow.Conversation_ID as string);
         const oSummaries = await this.summarize(UserId, aIds);
         const oUnread = await this.Conversations.countUnread(UserId, aIds);
+        const oMentions = await this.Conversations.countUnreadMentions(UserId, aIds);
 
         aRows.forEach((oRow) => {
 
@@ -90,7 +94,8 @@ export class ListingServiceImplementation extends BaseServiceImplementation<Conv
             Object.assign(oRow, {
                 Title: oSummary.Title,
                 DirectPeer_ID: oSummary.DirectPeer_ID,
-                UnreadCount: oUnread.get(sId) ?? 0
+                UnreadCount: oUnread.get(sId) ?? 0,
+                UnreadMentionCount: oMentions.get(sId) ?? 0
             });
 
             if (oRow.Conversation) {
@@ -145,12 +150,12 @@ export class ListingServiceImplementation extends BaseServiceImplementation<Conv
     }
 
 
-    public async applyMessageStates(UserId: string, Rows: Message | Message[] | undefined): Promise<void> {
+    public async applyMessageStates(UserId: string, Rows: Message | Message[] | undefined, WithTitle: boolean): Promise<void> {
 
         const aRows = this.toArray(Rows).filter((oRow) => !!oRow.ID);
 
-        // Virtuais de view-once sempre presentes (null fora de view-once): o UI5 acusa propriedade ausente.
-        aRows.forEach((oRow) => Object.assign(oRow, { ViewedByMe: null, ViewCount: null, IsExpired: null }));
+        // Virtuais de view-once e de menção sempre presentes (null/false fora do caso): o UI5 acusa propriedade ausente.
+        aRows.forEach((oRow) => Object.assign(oRow, { ViewedByMe: null, ViewCount: null, IsExpired: null, MentionsMe: false }));
 
         const aStates = await this.MessageItems.findAccessStates(aRows.map((oRow) => oRow.ID as string));
         const oStates = new Map<string, MessageModel>(aStates.map((oState): [string, MessageModel] => [oState.Id, oState]));
@@ -169,6 +174,45 @@ export class ListingServiceImplementation extends BaseServiceImplementation<Conv
 
         await this.applyViewOnceStates(UserId, aRows.filter((oRow) => oStates.get(oRow.ID as string)?.IsLiveViewOnce), oStates);
         await this.applyReactionAndReceiptStates(UserId, aRows, aStates);
+        await this.applyMentionStates(UserId, aRows, oStates);
+        if (WithTitle) {
+            await this.applyConversationTitles(UserId, aRows, oStates);
+        }
+
+    }
+
+
+    /** MentionsMe: menção nominal ou @todos de outro remetente; nunca em mensagem de sistema ou apagada. */
+    private async applyMentionStates(UserId: string, Rows: Message[], States: Map<string, MessageModel>): Promise<void> {
+
+        const oMentioned = await this.Mentions.findMentionedMessageIds(UserId, Rows.map((oRow) => oRow.ID as string));
+
+        Rows.forEach((oRow) => {
+
+            const sId = oRow.ID as string;
+            const oState = States.get(sId);
+
+            oRow.MentionsMe = !!oState && !oState.IsSystem && !oState.IsDeleted && !oState.isSentBy(UserId)
+                && (oMentioned.has(sId) || oState.MentionsAll);
+
+        });
+
+    }
+
+
+    /** ConversationTitle: nome do grupo/canal ou, em Direct, o nome do outro membro; um resumo em lote por página. */
+    private async applyConversationTitles(UserId: string, Rows: Message[], States: Map<string, MessageModel>): Promise<void> {
+
+        const aIds = [...new Set([...States.values()].map((oState) => oState.ConversationId))];
+        const oSummaries = await this.summarize(UserId, aIds);
+
+        Rows.forEach((oRow) => {
+
+            const oState = States.get(oRow.ID as string);
+
+            oRow.ConversationTitle = oState ? this.summaryOf(oSummaries, oState.ConversationId).Title : '';
+
+        });
 
     }
 

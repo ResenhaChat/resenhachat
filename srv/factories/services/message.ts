@@ -11,6 +11,7 @@ import { oAccessServiceFactory } from './access';
 import { oMediaServiceFactory } from './media';
 import { oPushServiceFactory } from './push';
 import { oReceiptServiceFactory } from './receipt';
+import { oMentionServiceFactory } from './mention';
 
 const makeMessageService = (): MessageService => {
 
@@ -25,7 +26,8 @@ const makeMessageService = (): MessageService => {
         oAttachmentRepositoryFactory,
         oMessageViewRepositoryFactory,
         oMessageReactionRepositoryFactory,
-        oReceiptServiceFactory
+        oReceiptServiceFactory,
+        oMentionServiceFactory
     );
 
 };

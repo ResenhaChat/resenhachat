@@ -7,6 +7,8 @@ import { GENERAL_CONVERSATION_ID, GENERAL_CONVERSATION_NAME } from '@/constants/
 import { ConversationRepository } from './protocols';
 import { BaseRepositoryImplementation } from '../base/implementation';
 
+type ConversationCount = { Conversation_ID: string; Total: number };
+
 type JoinableSelect = {
     join(Target: string): JoinableSelect;
     on(Condition: string): JoinableSelect;
@@ -144,6 +146,73 @@ export class ConversationRepositoryImplementation extends BaseRepositoryImplemen
         oRows.forEach((oRow) => oCounts.set(oRow.Conversation_ID, Number(oRow.Total)));
 
         return oCounts;
+
+    }
+
+
+    /** Menções não lidas: @todos (MentionsAll) e @usuario (MessageMentions). Mensagem com @todos conta só pelo lado de @todos, sem repetir. */
+    public async countUnreadMentions(UserId: string, ConversationIds: string[]): Promise<Map<string, number>> {
+
+        const oCounts = new Map<string, number>();
+
+        if (!ConversationIds.length) {
+            return oCounts;
+        }
+
+        const aEveryone = await this.unreadEveryoneRows(UserId, ConversationIds);
+        const aNamed = await this.unreadNamedRows(UserId, ConversationIds);
+
+        [...aEveryone, ...aNamed].forEach((oRow) => oCounts.set(oRow.Conversation_ID, (oCounts.get(oRow.Conversation_ID) ?? 0) + Number(oRow.Total)));
+
+        return oCounts;
+
+    }
+
+
+    private async unreadEveryoneRows(UserId: string, ConversationIds: string[]): Promise<ConversationCount[]> {
+
+        const sMessages = ServiceLocator.getEntity('Messages').name;
+        const sMembers = ServiceLocator.getEntity('ConversationMembers').name;
+        const oQuery = (SELECT.from(`${sMessages} as m`) as unknown as JoinableSelect)
+            .join(`${sMembers} as cm`)
+            .on('cm.Conversation_ID = m.Conversation_ID')
+            .columns('m.Conversation_ID', 'count(*) as Total')
+            .where(
+                'cm.User_ID =', UserId,
+                'and m.Conversation_ID in', ConversationIds,
+                "and coalesce(m.Sender_ID, '') <>", UserId,
+                'and m.DeletedAt is null and m.createdAt > coalesce(cm.LastReadAt, cm.JoinedAt) and m.MentionsAll =', true
+            )
+            .groupBy('m.Conversation_ID');
+        const oRows: ConversationCount[] = await cds.run(oQuery as unknown as Query);
+
+        return oRows;
+
+    }
+
+
+    private async unreadNamedRows(UserId: string, ConversationIds: string[]): Promise<ConversationCount[]> {
+
+        const sMessages = ServiceLocator.getEntity('Messages').name;
+        const sMembers = ServiceLocator.getEntity('ConversationMembers').name;
+        const sMentions = ServiceLocator.getEntity('MessageMentions').name;
+        const oQuery = (SELECT.from(`${sMessages} as m`) as unknown as JoinableSelect)
+            .join(`${sMembers} as cm`)
+            .on('cm.Conversation_ID = m.Conversation_ID')
+            .join(`${sMentions} as mm`)
+            .on('mm.Message_ID = m.ID')
+            .columns('m.Conversation_ID', 'count(*) as Total')
+            .where(
+                'cm.User_ID =', UserId,
+                'and m.Conversation_ID in', ConversationIds,
+                "and coalesce(m.Sender_ID, '') <>", UserId,
+                'and m.DeletedAt is null and m.createdAt > coalesce(cm.LastReadAt, cm.JoinedAt) and m.MentionsAll =', false,
+                'and mm.User_ID =', UserId
+            )
+            .groupBy('m.Conversation_ID');
+        const oRows: ConversationCount[] = await cds.run(oQuery as unknown as Query);
+
+        return oRows;
 
     }
 

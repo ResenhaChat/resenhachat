@@ -14,6 +14,7 @@ export interface ConversationMemberRepository extends BaseRepository<Conversatio
     findRoles(UserId: string, ConversationIds: string[]): Promise<Map<string, string>>;
     findDirectPeers(UserId: string, ConversationIds: string[]): Promise<Map<string, string>>;
     findUserIds(ConversationId: string): Promise<string[]>;
+    findMemberIdsByUsernames(ConversationId: string, Usernames: string[]): Promise<Map<string, string>>;
     findRecipientIds(ConversationId: string, SentAt: string, SenderId: string): Promise<string[]>;
     findMutedUserIds(ConversationId: string, Now: string): Promise<string[]>;
     findPendingDeliveries(UserId: string): Promise<PendingDelivery[]>;

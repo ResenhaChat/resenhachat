@@ -1,4 +1,4 @@
-import { ApplicationService, Request } from '@sap/cds';
+import cds, { ApplicationService, Request } from '@sap/cds';
 import { Conversation, Member, Message, PublicChannel } from '@models/ChatService';
 import { ListingController } from '@/controllers/listing';
 import { ListingRoute } from './protocols';
@@ -60,7 +60,21 @@ export class ListingRouteImplementation extends BaseRouteImplementation<Conversa
 
     private async applyMessageStates(Rows: unknown, Request: Request): Promise<void> {
 
-        await this.Controller.applyMessageStates(Request.user.id, Rows as Message | Message[] | undefined);
+        await this.Controller.applyMessageStates(Request.user.id, Rows as Message | Message[] | undefined, this.requestsColumn('ConversationTitle'));
+
+    }
+
+
+    /** Virtual caro só é calculado quando o $select da requisição pede a coluna ou quando não há $select (a lista da conversa não paga a mais). */
+    private requestsColumn(Name: string): boolean {
+
+        const sSelect = (cds.context?.http?.req as { query?: Record<string, unknown> } | undefined)?.query?.['$select'];
+
+        if (typeof sSelect !== 'string') {
+            return true;
+        }
+
+        return sSelect.split(',').map((sColumn) => sColumn.trim()).some((sColumn) => sColumn === Name || sColumn === '*');
 
     }
 

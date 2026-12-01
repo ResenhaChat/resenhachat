@@ -9,5 +9,6 @@ export interface ConversationRepository extends BaseRepository<ConversationModel
     updateLastMessage(Id: string, LastMessageAt: string, LastMessage: string, LastMessageKey?: string, LastMessageArgs?: string): Promise<void>;
     updateLastMessagePreviewIf(Id: string, ExpectedLastMessageAt: string, LastMessage: string, LastMessageKey?: string, LastMessageArgs?: string): Promise<void>;
     countUnread(UserId: string, ConversationIds: string[]): Promise<Map<string, number>>;
+    countUnreadMentions(UserId: string, ConversationIds: string[]): Promise<Map<string, number>>;
     bumpAvatarVersion(Id: string): Promise<void>;
 }

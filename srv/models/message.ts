@@ -16,6 +16,7 @@ export type MessageProperties = AuditProperties & {
     ReplyToId?: string;
     IsViewOnce: boolean;
     IsForwarded?: boolean;
+    MentionsAll?: boolean;
     EditedAt?: string;
     DeletedAt?: string;
     SystemKey?: string;
@@ -41,6 +42,7 @@ export class MessageModel extends BaseModel {
             ReplyToId: Message.ReplyTo_ID ?? undefined,
             IsViewOnce: Message.IsViewOnce === true,
             IsForwarded: Message.IsForwarded === true,
+            MentionsAll: Message.MentionsAll === true,
             EditedAt: Message.EditedAt ?? undefined,
             DeletedAt: Message.DeletedAt ?? undefined,
             SystemKey: Message.SystemKey ?? undefined,
@@ -61,6 +63,8 @@ export class MessageModel extends BaseModel {
     public get IsViewOnce() { return this.properties.IsViewOnce; }
 
     public get IsForwarded(): boolean { return this.properties.IsForwarded === true; }
+
+    public get MentionsAll(): boolean { return this.properties.MentionsAll === true; }
 
     public get Text() { return this.properties.Text; }
 
@@ -115,6 +119,7 @@ export class MessageModel extends BaseModel {
             ReplyTo_ID: this.properties.ReplyToId,
             IsViewOnce: this.properties.IsViewOnce,
             IsForwarded: this.properties.IsForwarded,
+            MentionsAll: this.properties.MentionsAll,
             EditedAt: this.properties.EditedAt,
             DeletedAt: this.properties.DeletedAt,
             SystemKey: this.properties.SystemKey,

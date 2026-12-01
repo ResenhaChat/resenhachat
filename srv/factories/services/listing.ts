@@ -8,6 +8,7 @@ import { oMessageReactionRepositoryFactory } from '../repositories/message-react
 import { oMessageViewRepositoryFactory } from '../repositories/message-view';
 import { oUserRepositoryFactory } from '../repositories/user';
 import { oReceiptServiceFactory } from './receipt';
+import { oMessageMentionRepositoryFactory } from '../repositories/message-mention';
 
 const makeListingService = (): ListingService => {
 
@@ -19,7 +20,8 @@ const makeListingService = (): ListingService => {
         oMessageViewRepositoryFactory,
         oAttachmentRepositoryFactory,
         oMessageReactionRepositoryFactory,
-        oReceiptServiceFactory
+        oReceiptServiceFactory,
+        oMessageMentionRepositoryFactory
     );
 
 };

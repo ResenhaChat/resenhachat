@@ -14,7 +14,7 @@ entity Users : cuid, managed {
     Email          : String(120) @mandatory;
     PasswordHash   : String(100) @mandatory;
     DisplayName    : String(80) @mandatory;
-    Username       : String(30) @mandatory  @assert.format: '^[a-z0-9_.]{3,30}$';
+    Username       : String(30) @mandatory  @assert.format: '^[a-z0-9_.]{2,29}[a-z0-9_]$';
     About          : String(200);
     Avatar         : LargeBinary @Core.MediaType: AvatarMimeType;
     AvatarMimeType : String(100) @Core.IsMediaType;

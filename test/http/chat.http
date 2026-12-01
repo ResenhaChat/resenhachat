@@ -430,3 +430,38 @@ Authorization: Bearer {{token}}
 ### Leitura e entrega de uma mensagem (so quem enviou; em canal so contagens, Items vazio)
 GET {{chat}}/MessageReceipts(Message_ID=b0000000-0000-4000-8000-000000000001)
 Authorization: Bearer {{token}}
+
+
+### Mencionar @usuario na mensagem (so membros atuais; o remetente e ignorado; @todos/@all so para dono/admin em grupo, canal ou Geral)
+POST {{chat}}/SendMessage
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "Conversation_ID": "00000000-0000-4000-8000-000000000001",
+    "Text": "@ana oi, veja isso @todos"
+}
+
+### Mencoes nao lidas por conversa (Conversations e Members; zera no MarkAsRead)
+GET {{chat}}/Conversations?$select=ID,UnreadCount,UnreadMentionCount&$orderby=LastMessageAt desc
+Authorization: Bearer {{token}}
+
+### Selo @ das mensagens: MentionsMe (mencionado ou @todos de outro remetente) e ConversationTitle (para a lista de resultados globais)
+GET {{chat}}/Messages?$filter=Conversation_ID eq 00000000-0000-4000-8000-000000000001&$select=ID,Text,MentionsMe,MentionsAll,ConversationTitle&$orderby=createdAt desc&$top=30
+Authorization: Bearer {{token}}
+
+### Busca global: mensagens de todas as conversas que contem o termo (minimo 2 caracteres; sem apagadas nem visualizacao unica)
+GET {{chat}}/Messages?$filter=contains(tolower(Text),'resenha') and DeletedAt eq null and Kind ne 'System'&$orderby=createdAt desc&$top=30&$expand=Sender($select=ID,DisplayName),Conversation($select=ID,Kind,Name)
+Authorization: Bearer {{token}}
+
+### Busca na conversa aberta (navegacao; so membros)
+GET {{chat}}/Conversations(00000000-0000-4000-8000-000000000001)/Messages?$filter=contains(tolower(Text),'resenha') and DeletedAt eq null&$orderby=createdAt desc
+Authorization: Bearer {{token}}
+
+### Termo com 1 caractere: 400 (error.searchTooShort)
+GET {{chat}}/Messages?$filter=contains(tolower(Text),'a')
+Authorization: Bearer {{token}}
+
+### Quantas mensagens da conversa sao mais novas que esta (0 = a ultima; a lista carrega ate ela; nao membro = 404)
+GET {{chat}}/MessageOffset(Message_ID=b0000000-0000-4000-8000-000000000001)
+Authorization: Bearer {{token}}

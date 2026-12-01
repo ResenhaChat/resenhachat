@@ -879,6 +879,147 @@ async function receiptChecks(sDavi, sAna, sJoao, sMaria) {
 
 }
 
+const mentionsMeOf = async (sToken, sMessageId) => messageOf(await http('GET', `/service/Chat/Messages?$filter=ID eq ${sMessageId}&$select=ID,MentionsMe`, sToken))?.MentionsMe;
+
+const unreadMentionsOf = async (sToken, sConversationId) => (await http('GET', `/service/Chat/Conversations(${sConversationId})?$select=ID,UnreadMentionCount`, sToken)).body.UnreadMentionCount;
+
+const sendText = (sToken, sConversationId, Text) => http('POST', '/service/Chat/SendMessage', sToken, { Conversation_ID: sConversationId, Text });
+
+async function mentionChecks(sDavi, sAna, sJoao) {
+    const oGroup = await http('POST', '/service/Chat/CreateConversation', sDavi, { Kind: 'Group', Name: 'Menções', MemberIds: [ANA, JOAO] });
+    const sGroupId = oGroup.body.ID;
+
+    const oNamed = await sendText(sDavi, sGroupId, '@ana oi');
+    check('mencao nominal: ana ve MentionsMe', oNamed.status < 300 && await mentionsMeOf(sAna, oNamed.body.ID) === true, oNamed);
+    check('mencao nominal: joao (nao citado) nao ve', await mentionsMeOf(sJoao, oNamed.body.ID) === false);
+    check('mencao nominal: remetente nao ve', await mentionsMeOf(sDavi, oNamed.body.ID) === false);
+    check('UnreadMentionCount ana = 1 apos mencao', await unreadMentionsOf(sAna, sGroupId) === 1);
+    check('UnreadMentionCount do remetente = 0', await unreadMentionsOf(sDavi, sGroupId) === 0);
+    await http('POST', '/service/Chat/MarkAsRead', sAna, { Conversation_ID: sGroupId });
+    check('MarkAsRead zera UnreadMentionCount', await unreadMentionsOf(sAna, sGroupId) === 0);
+
+    const oMemberAll = await sendText(sAna, sGroupId, 'oi @todos pessoal');
+    check('@todos de membro comum e texto comum', oMemberAll.body.MentionsAll === false && await mentionsMeOf(sDavi, oMemberAll.body.ID) === false && await mentionsMeOf(sJoao, oMemberAll.body.ID) === false, oMemberAll.body);
+
+    const oOwnerAll = await sendText(sDavi, sGroupId, 'atencao @todos');
+    check('@todos de dono grava MentionsAll', oOwnerAll.body.MentionsAll === true, oOwnerAll.body);
+    check('@todos: ana e joao veem MentionsMe', await mentionsMeOf(sAna, oOwnerAll.body.ID) === true && await mentionsMeOf(sJoao, oOwnerAll.body.ID) === true);
+    check('@todos: remetente nao ve', await mentionsMeOf(sDavi, oOwnerAll.body.ID) === false);
+    check('UnreadMentionCount ana conta @todos (1)', await unreadMentionsOf(sAna, sGroupId) === 1);
+    check('UnreadMentionCount joao conta @todos (1)', await unreadMentionsOf(sJoao, sGroupId) === 1);
+
+    await http('POST', '/service/Chat/SetMemberRole', sDavi, { Conversation_ID: sGroupId, User_ID: ANA, Role: 'Admin' });
+    const oSecondAll = await sendText(sAna, sGroupId, 'bom dia @all');
+    check('cooldown: segundo @all em 5 min vira texto comum (sem erro)', oSecondAll.status < 300 && oSecondAll.body.MentionsAll === false && await mentionsMeOf(sDavi, oSecondAll.body.ID) === false, oSecondAll.body);
+
+    const oAdminGroup = await http('POST', '/service/Chat/CreateConversation', sDavi, { Kind: 'Group', Name: 'Admins', MemberIds: [ANA, JOAO] });
+    await http('POST', '/service/Chat/SetMemberRole', sDavi, { Conversation_ID: oAdminGroup.body.ID, User_ID: ANA, Role: 'Admin' });
+    const oAdminAll = await sendText(sAna, oAdminGroup.body.ID, 'bom dia @all');
+    check('admin com @all (primeiro da conversa): MentionsAll e davi ve', oAdminAll.body.MentionsAll === true && await mentionsMeOf(sDavi, oAdminAll.body.ID) === true && await mentionsMeOf(sJoao, oAdminAll.body.ID) === true, oAdminAll.body);
+
+    const oSmall = await http('POST', '/service/Chat/CreateConversation', sDavi, { Kind: 'Group', Name: 'Sem Joao', MemberIds: [ANA] });
+    const oIgnored = await sendText(sDavi, oSmall.body.ID, '@joao oi');
+    check('@usuario que nao e membro: ignorado, sem erro', oIgnored.status < 300 && await mentionsMeOf(sAna, oIgnored.body.ID) === false && await unreadMentionsOf(sAna, oSmall.body.ID) === 0, oIgnored);
+
+    const oDirect = await http('POST', '/service/Chat/StartDirect', sDavi, { User_ID: ANA });
+    const oDirectAll = await sendText(sDavi, oDirect.body.ID, '@todos sem efeito');
+    check('@todos em Direct: texto comum', oDirectAll.body.MentionsAll === false && await mentionsMeOf(sAna, oDirectAll.body.ID) === false, oDirectAll.body);
+
+    const oEdited = await sendText(sDavi, sGroupId, '@ana revisa');
+    check('edicao: mencao antes da edicao', await mentionsMeOf(sAna, oEdited.body.ID) === true);
+    const oEdit = await editMessage(sDavi, { Message_ID: oEdited.body.ID, Text: 'sem nada agora' });
+    check('edicao removendo mencao: MentionsMe false', oEdit.status < 300 && await mentionsMeOf(sAna, oEdited.body.ID) === false, oEdit);
+
+    const oDoomed = await sendText(sDavi, sGroupId, '@ana apagar');
+    const iBeforeDelete = await unreadMentionsOf(sAna, sGroupId);
+    await deleteMessage(sDavi, oDoomed.body.ID);
+    check('apagar: MentionsMe false e contagem cai 1', await mentionsMeOf(sAna, oDoomed.body.ID) === false && await unreadMentionsOf(sAna, sGroupId) === iBeforeDelete - 1, { iBeforeDelete });
+
+    const oTarget = await http('POST', '/service/Chat/CreateConversation', sDavi, { Kind: 'Group', Name: 'Encaminhar', MemberIds: [ANA, JOAO] });
+    const oMentionJoao = await sendText(sDavi, sGroupId, 'veja @joao');
+    await forwardMessage(sAna, { Message_ID: oMentionJoao.body.ID, ConversationIds: [oTarget.body.ID] });
+    const oCopy = messageOf(await http('GET', `/service/Chat/Messages?$filter=Conversation_ID eq ${oTarget.body.ID} and IsForwarded eq true&$select=ID,MentionsAll`, sJoao));
+    check('encaminhada nao gera mencao', !!oCopy && oCopy.MentionsAll === false && await mentionsMeOf(sJoao, oCopy.ID) === false, oCopy);
+
+    const oUrl = await sendText(sDavi, sGroupId, 'veja http://site.dev/@ana agora');
+    check('URL com /@ana nao menciona', await mentionsMeOf(sAna, oUrl.body.ID) === false, oUrl.body);
+    const oAccent = await sendText(sDavi, sGroupId, 'oi @anaé tudo bem');
+    check('@anaé (letra colada) nao menciona ana', await mentionsMeOf(sAna, oAccent.body.ID) === false, oAccent.body);
+    const oDot = await sendText(sDavi, sGroupId, 'oi @ana.');
+    check('@ana. (ponto final da frase) menciona ana', await mentionsMeOf(sAna, oDot.body.ID) === true, oDot.body);
+
+    const oDirectMention = await sendText(sDavi, oDirect.body.ID, 'oi @ana direto');
+    check('mencao nominal em Direct menciona o outro', await mentionsMeOf(sAna, oDirectMention.body.ID) === true, oDirectMention.body);
+
+    const oTodos = await http('POST', '/auth/register', null, { Email: 'todos@resenha.dev', Password: '123456', DisplayName: 'Todos', Username: 'todos' });
+    check('registro com username reservado todos = 400', oTodos.status === 400, oTodos);
+    const oAllUser = await http('POST', '/auth/register', null, { Email: 'all@resenha.dev', Password: '123456', DisplayName: 'All', Username: 'all' });
+    check('registro com username reservado all = 400', oAllUser.status === 400, oAllUser);
+    const oDotEnd = await http('POST', '/auth/register', null, { Email: 'ponto@resenha.dev', Password: '123456', DisplayName: 'Ponto', Username: 'ponto.' });
+    check('registro com ponto no fim do username = 400', oDotEnd.status === 400, oDotEnd);
+}
+
+async function searchChecks(sDavi, sAna, sJoao) {
+    const sTerm = `rsbusca${Date.now().toString(36)}`;
+    const sDaviName = (await http('GET', '/service/Chat/Me', sDavi)).body.value[0].DisplayName;
+    const sAnaName = (await http('GET', '/service/Chat/Me', sAna)).body.value[0].DisplayName;
+    const oGroup = await http('POST', '/service/Chat/CreateConversation', sDavi, { Kind: 'Group', Name: 'Buscas', MemberIds: [ANA] });
+    const sGroupId = oGroup.body.ID;
+    const oFirst = await sendText(sDavi, sGroupId, `primeira ${sTerm}`);
+    const oDirect = await http('POST', '/service/Chat/StartDirect', sDavi, { User_ID: ANA });
+    const oDirectFound = await sendText(sDavi, oDirect.body.ID, `direto ${sTerm}`);
+    const oDoomed = await sendText(sDavi, sGroupId, `apagada ${sTerm}`);
+    await deleteMessage(sDavi, oDoomed.body.ID);
+
+    const sOgg = Buffer.concat([Buffer.from('OggS'), Buffer.alloc(64, 3)]);
+    const oUpload = await createUpload(sDavi, { Conversation_ID: sGroupId, Kind: 'Audio', MimeType: 'audio/ogg', FileName: 'busca.ogg', Size: sOgg.length, DurationSeconds: 3 });
+    await raw('PUT', `/service/Chat/Uploads(${oUpload.body.ID})/Content`, sDavi, sOgg, { 'Content-Type': 'audio/ogg' });
+    const oViewOnce = await sendUpload(sDavi, { Conversation_ID: sGroupId, Upload_ID: oUpload.body.ID, IsViewOnce: true });
+    const oLast = await sendText(sDavi, sGroupId, `ultima ${sTerm}`);
+
+    const sSearch = `/service/Chat/Messages?$filter=contains(tolower(Text),'${sTerm}') and DeletedAt eq null and Kind ne 'System'&$orderby=createdAt desc&$top=30&$expand=Sender($select=ID,DisplayName),Conversation($select=ID,Kind,Name)`;
+    const oAnaSearch = await http('GET', sSearch, sAna);
+    const aAnaIds = (oAnaSearch.body.value ?? []).map((oRow) => oRow.ID);
+    check('busca: membro acha as mensagens (grupo e Direct)', oAnaSearch.status === 200 && aAnaIds.length === 3 && [oFirst, oDirectFound, oLast].every((oSent) => aAnaIds.includes(oSent.body.ID)), oAnaSearch.body);
+    check('busca: apagada e visualizacao unica nao aparecem', !aAnaIds.includes(oDoomed.body.ID) && !aAnaIds.includes(oViewOnce.body.ID), aAnaIds);
+    const oJoaoSearch = await http('GET', sSearch, sJoao);
+    check('busca: nao membro nao acha', oJoaoSearch.status === 200 && oJoaoSearch.body.value.length === 0, oJoaoSearch.body);
+    check('ConversationTitle do grupo', find(oAnaSearch.body.value, oFirst.body.ID)?.ConversationTitle === 'Buscas', oAnaSearch.body);
+    check('ConversationTitle do Direct e o nome do outro membro', find(oAnaSearch.body.value, oDirectFound.body.ID)?.ConversationTitle === sDaviName, oAnaSearch.body);
+    const oDaviSearch = await http('GET', sSearch, sDavi);
+    check('ConversationTitle do Direct visto por davi e o nome de ana', find(oDaviSearch.body.value, oDirectFound.body.ID)?.ConversationTitle === sAnaName, oDaviSearch.body);
+
+    const oNav = await http('GET', `/service/Chat/Conversations(${sGroupId})/Messages?$filter=contains(tolower(Text),'${sTerm}')&$select=ID`, sAna);
+    check('busca na conversa aberta: 2 resultados', oNav.status === 200 && oNav.body.value.length === 2, oNav.body);
+    const oNavJoao = await http('GET', `/service/Chat/Conversations(${sGroupId})/Messages?$filter=contains(tolower(Text),'${sTerm}')&$select=ID`, sJoao);
+    check('busca na conversa alheia: vazio', oNavJoao.status >= 400 || oNavJoao.body.value.length === 0, oNavJoao);
+
+    const oShort = await http('GET', "/service/Chat/Messages?$filter=contains(tolower(Text),'a')", sAna);
+    check('termo de 1 caractere = 400 (searchTooShort)', oShort.status === 400 && oShort.body.error.message !== 'error.searchTooShort', oShort);
+    const oShortNav = await http('GET', `/service/Chat/Conversations(${sGroupId})/Messages?$filter=contains(tolower(Text),'a')`, sAna);
+    check('termo curto na navegacao tambem = 400', oShortNav.status === 400, oShortNav);
+    const oShortFn = await http('GET', "/service/Chat/Messages?$filter=contains(tolower(Text),tolower('a'))", sAna);
+    check('termo curto dentro de tolower(...) = 400 (formato do UI5)', oShortFn.status === 400, oShortFn);
+    const oShortStarts = await http('GET', "/service/Chat/Messages?$filter=startswith(tolower(Text),'a')", sAna);
+    check('startswith com termo curto = 400', oShortStarts.status === 400, oShortStarts);
+    const oShortEnds = await http('GET', "/service/Chat/Messages?$filter=endswith(tolower(Text),'a')", sAna);
+    check('endswith com termo curto = 400', oShortEnds.status === 400, oShortEnds);
+    const oFreeSearch = await http('GET', `/service/Chat/Messages?$search=${sTerm}`, sAna);
+    check('$search nao suportado = 400', oFreeSearch.status === 400 && oFreeSearch.body.error.message !== 'error.searchNotSupported', oFreeSearch);
+    const oStartsOk = await http('GET', `/service/Chat/Messages?$filter=startswith(tolower(Text),'primeira ${sTerm}')&$select=ID`, sAna);
+    check('startswith com termo valido acha a mensagem', oStartsOk.status === 200 && oStartsOk.body.value.some((oRow) => oRow.ID === oFirst.body.ID), oStartsOk.body);
+
+    const oList = await http('GET', `/service/Chat/Conversations(${sGroupId})/Messages?$select=ID&$orderby=createdAt desc,ID desc`, sDavi);
+    const aListIds = oList.body.value.map((oRow) => oRow.ID);
+    const offsetOf = async (sToken, sMessageId) => (await http('GET', `/service/Chat/MessageOffset(Message_ID=${sMessageId})`, sToken)).body.value;
+    check('MessageOffset da ultima = 0', await offsetOf(sDavi, aListIds[0]) === 0);
+    check('MessageOffset da antiga = posicao na lista', await offsetOf(sDavi, oFirst.body.ID) === aListIds.indexOf(oFirst.body.ID) && aListIds.indexOf(oFirst.body.ID) > 0);
+    check('MessageOffset de nao membro = 404', (await http('GET', `/service/Chat/MessageOffset(Message_ID=${oFirst.body.ID})`, sJoao)).status === 404);
+    check('MessageOffset de id inexistente = 404', (await http('GET', '/service/Chat/MessageOffset(Message_ID=00000000-0000-4000-8000-00000000ffff)', sDavi)).status === 404);
+    const aOffsets = await Promise.all(aListIds.map((sId) => offsetOf(sDavi, sId)));
+    check('MessageOffset bate com a posicao em toda a lista (createdAt desc, ID desc)', aOffsets.every((iOffset, iIndex) => iOffset === iIndex), { aOffsets, aListIds });
+}
+
 (async () => {
     const sDavi = await login('davi');
     const sAna = await login('ana@resenha.dev');
@@ -1053,5 +1194,7 @@ async function receiptChecks(sDavi, sAna, sJoao, sMaria) {
     await wait(300);
     await reactionChecks(sDavi, sAna, sJoao, oReg.body.AccessToken);
     await receiptChecks(sDavi, sAna, sJoao, oReg.body.AccessToken);
+    await mentionChecks(sDavi, sAna, sJoao);
+    await searchChecks(sDavi, sAna, sJoao);
     process.exit(process.exitCode || 0);
 })().catch((oError) => { console.error(oError); process.exit(1); });

@@ -84,6 +84,7 @@ service ChatService {
             Members @(readonly) : redirected to Members,
             Messages @(readonly) : redirected to Messages,
             virtual UnreadCount : Integer,
+            virtual UnreadMentionCount : Integer,
             virtual Title : String(80),
             virtual DirectPeer_ID : UUID,
             virtual DirectPeerHasAvatar : Boolean,
@@ -113,6 +114,7 @@ service ChatService {
             IsPinned,
             IsArchived,
             virtual UnreadCount : Integer,
+            virtual UnreadMentionCount : Integer,
             virtual Title : String(80),
             virtual DirectPeer_ID : UUID
         };
@@ -168,10 +170,13 @@ service ChatService {
             virtual CanEdit    : Boolean,
             virtual CanDelete  : Boolean,
             virtual MyReaction : String(16),
-            virtual ReceiptStatus : String(10)
+            virtual ReceiptStatus : String(10),
+            virtual MentionsMe : Boolean,
+            virtual ConversationTitle : String(80)
         } excluding {
             Reactions,
             Views,
+            Mentions,
             SystemKey,
             SystemArgs
         };
@@ -259,6 +264,8 @@ service ChatService {
     action ForwardMessage(Message_ID: UUID, ConversationIds: many UUID) returns Integer;
     action SetReaction(Message_ID: UUID, Emoji: String(16)) returns Messages;
     function MessageReceipts(Message_ID: UUID) returns entities.MessageReceiptsResult;
+    /** Quantas mensagens da mesma conversa são mais novas que esta (0 = a última); a lista do front carrega até ela. */
+    function MessageOffset(Message_ID: UUID) returns Integer;
     action MarkAsRead(Conversation_ID: UUID);
     action StartDirect(User_ID: UUID) returns Conversations;
     action CreateConversation(Kind: String(10), Name: String(80), Description: String(500), MemberIds: many UUID, IsPublic: Boolean, OnlyAdminsCanPost: Boolean) returns Conversations;

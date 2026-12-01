@@ -5,7 +5,8 @@ export interface MessageRepository extends BaseRepository<MessageModel> {
     create(Message: MessageModel): Promise<void>;
     createMany(Batch: MessageModel[]): Promise<void>;
     findAccessStates(Ids: string[]): Promise<MessageModel[]>;
-    updateText(Id: string, Text: string | null, EditedAt: string): Promise<void>;
+    updateText(Id: string, Text: string | null, EditedAt: string, MentionsAll: boolean): Promise<void>;
     markDeleted(Id: string, DeletedAt: string): Promise<void>;
     findSenderIdsSince(ConversationId: string, Since: string, ExcludeUserId: string): Promise<string[]>;
+    countNewerThan(ConversationId: string, CreatedAt: string, MessageId: string): Promise<number>;
 }

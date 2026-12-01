@@ -14,6 +14,9 @@ export const AUTH_LIMITS = {
     mediaTokenSeconds: 24 * 60 * 60
 } as const;
 
-export const USERNAME_PATTERN = /^[a-z0-9_.]{3,30}$/;
+/** 3 a 30 caracteres; ponto só no meio (não pode terminar com ponto). */
+export const USERNAME_PATTERN = /^[a-z0-9_.]{2,29}[a-z0-9_]$/;
+
+export const RESERVED_USERNAMES: readonly string[] = ['todos', 'all'];
 
 export const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

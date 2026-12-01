@@ -40,9 +40,9 @@ export class ListingControllerImplementation extends BaseControllerImplementatio
     }
 
 
-    public async applyMessageStates(UserId: string, Rows: Message | Message[] | undefined): Promise<void> {
+    public async applyMessageStates(UserId: string, Rows: Message | Message[] | undefined, WithTitle: boolean): Promise<void> {
 
-        await this.Service.applyMessageStates(UserId, Rows);
+        await this.Service.applyMessageStates(UserId, Rows, WithTitle);
 
     }
 

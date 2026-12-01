@@ -11,6 +11,7 @@ import { SystemText } from '@/infrastructure/SystemText';
 import { AttachmentModel } from '@/models/attachment';
 import { ConversationMemberModel } from '@/models/conversation-member';
 import { MessageModel } from '@/models/message';
+import { MentionTargets, NO_MENTIONS } from '@/models/mention-targets';
 import { AttachmentRepository, AttachmentSource } from '@/repositories/attachment';
 import { ConversationMemberRepository } from '@/repositories/conversation-member';
 import { ConversationRepository } from '@/repositories/conversation';
@@ -21,6 +22,7 @@ import { RealtimeEvent } from '@/realtime/events';
 import { RealtimeHub } from '@/realtime/hub';
 import { AccessService } from '@/services/access';
 import { MediaService } from '@/services/media';
+import { MentionService } from '@/services/mention';
 import { PushService } from '@/services/push';
 import { ReceiptService } from '@/services/receipt';
 import { DeleteMessageInput, EditMessageInput, ForwardMessageInput, MessageService, SendMessageInput } from './protocols';
@@ -41,6 +43,7 @@ type MessageDraft = {
     ReplyToId?: string;
     IsViewOnce: boolean;
     IsForwarded: boolean;
+    Mentions: MentionTargets;
 };
 
 const TEXT_KIND = 'Text';
@@ -62,7 +65,8 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
         private readonly Attachments: AttachmentRepository,
         private readonly Views: MessageViewRepository,
         private readonly Reactions: MessageReactionRepository,
-        private readonly Receipts: ReceiptService
+        private readonly Receipts: ReceiptService,
+        private readonly Mentions: MentionService
     ) {
 
         super();
@@ -103,7 +107,9 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
                 return left(new ValidationError('error.viewOnceNotAllowed'));
             }
 
-            const oMessage = await this.store(this.draftOf(UserId, Input, oUpload.value), oUpload.value);
+            const sMessageId = this.generateUUID();
+            const oMentions = await this.Mentions.resolve(sConversationId, UserId, MessageText.normalize(Input.Text), sMessageId);
+            const oMessage = await this.store(this.draftOf(sMessageId, UserId, Input, oUpload.value, oMentions), oUpload.value);
 
             if (oUpload.value) {
 
@@ -115,7 +121,7 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
 
             }
 
-            await this.publishCreated(Request, oMessage);
+            await this.publishCreated(Request, oMessage, oMentions);
 
             return right(oMessage.toEntityObject() as Message);
 
@@ -229,7 +235,7 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
             }
 
             for (const oMessage of aForwarded) {
-                await this.publishCreated(Request, oMessage);
+                await this.publishCreated(Request, oMessage, NO_MENTIONS);
             }
 
             return right(aForwarded.length);
@@ -325,7 +331,10 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
 
     private async applyEdit(Message: MessageModel, Text: string, Request: Request): Promise<void> {
 
-        await this.Repository.updateText(Message.Id, Text || null, new Date().toISOString());
+        const oMentions = await this.Mentions.resolve(Message.ConversationId, Message.SenderId as string, Text, Message.Id);
+
+        await this.Repository.updateText(Message.Id, Text || null, new Date().toISOString(), oMentions.All);
+        await this.Mentions.replaceFor(Message.Id, oMentions);
         await this.refreshLastMessage(Message, Text);
         await this.publishToMembers(Request, Message.ConversationId, {
             type: 'message.updated',
@@ -368,6 +377,7 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
         await this.Attachments.clearForDeletion(Message.Id);
         await this.Views.deleteByMessageId(Message.Id);
         await this.Reactions.deleteByMessageId(Message.Id);
+        await this.Mentions.removeFor(Message.Id);
         await this.refreshDeletedPreview(Message);
         await this.publishToMembers(Request, Message.ConversationId, {
             type: 'message.deleted',
@@ -483,7 +493,8 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
             Kind: Source.Kind,
             Text: MessageText.normalize(Source.Text),
             IsViewOnce: false,
-            IsForwarded: true
+            IsForwarded: true,
+            Mentions: NO_MENTIONS
         }, oCopy);
 
         if (Media && oCopy) {
@@ -508,17 +519,18 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
     }
 
 
-    private draftOf(UserId: string, Input: SendMessageInput, Upload: AttachmentModel | null): MessageDraft {
+    private draftOf(Id: string, UserId: string, Input: SendMessageInput, Upload: AttachmentModel | null, Mentions: MentionTargets): MessageDraft {
 
         return {
-            Id: this.generateUUID(),
+            Id,
             ConversationId: Input.Conversation_ID as string,
             SenderId: UserId,
             Kind: Upload?.Kind ?? TEXT_KIND,
             Text: MessageText.normalize(Input.Text),
             ReplyToId: Input.ReplyTo_ID ?? undefined,
             IsViewOnce: Input.IsViewOnce === true,
-            IsForwarded: false
+            IsForwarded: false,
+            Mentions
         };
 
     }
@@ -534,8 +546,13 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
             Text: Draft.Text || undefined,
             ReplyToId: Draft.ReplyToId,
             IsViewOnce: Draft.IsViewOnce,
-            IsForwarded: Draft.IsForwarded
+            IsForwarded: Draft.IsForwarded,
+            MentionsAll: Draft.Mentions.All
         }));
+
+        if (Draft.Mentions.UserIds.length) {
+            await this.Mentions.createFor(Draft.Id, Draft.Mentions);
+        }
 
         const oSaved = await this.Repository.findById(Draft.Id) as MessageModel;
         const sCreatedAt = oSaved.CreatedAt as string;
@@ -574,7 +591,7 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
     }
 
 
-    private async publishCreated(Request: Request, Message: MessageModel): Promise<void> {
+    private async publishCreated(Request: Request, Message: MessageModel, Mentions: MentionTargets): Promise<void> {
 
         const aUserIds = await this.Members.findUserIds(Message.ConversationId);
 
@@ -584,7 +601,7 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
                 type: 'message.created',
                 payload: { ConversationId: Message.ConversationId, MessageId: Message.Id, SenderId: Message.SenderId ?? null }
             });
-            this.Push.notifyNewMessage(Message);
+            this.Push.notifyNewMessage(Message, Mentions);
             this.Receipts.notifyDelivered(Message);
 
         });

@@ -3,7 +3,7 @@ import bcrypt from 'bcryptjs';
 import { createHash, randomBytes } from 'crypto';
 import { Either, left, right } from '@sweet-monads/either';
 import { AbstractError, ConflictError, TooManyRequestsError, UnauthorizedError, ValidationError } from '@/errors';
-import { AUTH_LIMITS, EMAIL_PATTERN, USERNAME_PATTERN } from '@/constants/auth-limits';
+import { AUTH_LIMITS, EMAIL_PATTERN, RESERVED_USERNAMES, USERNAME_PATTERN } from '@/constants/auth-limits';
 import { GENERAL_CONVERSATION_ID } from '@/constants/conversations';
 import { JwtTokens } from '@/infrastructure/JwtTokens';
 import { RateLimiter } from '@/infrastructure/RateLimiter';
@@ -205,6 +205,10 @@ export class AuthServiceImplementation extends BaseServiceImplementation<unknown
 
         if (!USERNAME_PATTERN.test(sUsername)) {
             return left(new ValidationError('error.usernameInvalid'));
+        }
+
+        if (RESERVED_USERNAMES.includes(sUsername)) {
+            return left(new ValidationError('error.usernameReserved'));
         }
 
         return right({ Email: sEmail, Password: sPassword, DisplayName: sDisplayName, Username: sUsername });

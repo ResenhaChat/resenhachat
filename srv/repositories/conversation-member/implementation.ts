@@ -11,6 +11,7 @@ type ConversationRole = { Conversation_ID: string; Role: string };
 type ConversationPeer = { Conversation_ID: string; User_ID: string };
 type ConversationDelivery = { User_ID: string };
 type PendingRow = { ConversationId: string; LastDeliveredAt: string | null; JoinedAt: string };
+type UsernameRow = { Username: string; User_ID: string };
 
 type JoinableSelect = {
     join(Target: string): JoinableSelect;
@@ -116,6 +117,31 @@ export class ConversationMemberRepositoryImplementation extends BaseRepositoryIm
         );
 
         return new Map<string, string>(oRows.map((oRow): [string, string] => [oRow.Conversation_ID, oRow.User_ID]));
+
+    }
+
+
+    /** Membros atuais com esses usernames (join com Users): username em minúsculas → User_ID. */
+    public async findMemberIdsByUsernames(ConversationId: string, Usernames: string[]): Promise<Map<string, string>> {
+
+        const oMap = new Map<string, string>();
+
+        if (!Usernames.length) {
+            return oMap;
+        }
+
+        const sMembers = ServiceLocator.getEntity('ConversationMembers').name;
+        const sUsers = ServiceLocator.getEntity('Users').name;
+        const oQuery = (SELECT.from(`${sMembers} as cm`) as unknown as JoinableSelect)
+            .join(`${sUsers} as u`)
+            .on('u.ID = cm.User_ID')
+            .columns('u.Username as Username', 'cm.User_ID as User_ID')
+            .where('cm.Conversation_ID =', ConversationId, 'and u.Username in', Usernames);
+        const oRows: UsernameRow[] = await cds.run(oQuery as unknown as Query);
+
+        oRows.forEach((oRow) => oMap.set(oRow.Username, oRow.User_ID));
+
+        return oMap;
 
     }
 

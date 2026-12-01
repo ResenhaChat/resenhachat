@@ -28,6 +28,21 @@ entity Messages : cuid, managed {
                          on ReactionCounts.Message_ID = $self.ID;
     Views        : Composition of many MessageViews
                        on Views.Message = $self;
+    Mentions     : Composition of many MessageMentions
+                       on Mentions.Message = $self;
+    MentionsAll  : Boolean default false;
+}
+
+/**
+ * Quem foi mencionado (@usuario) numa mensagem. @todos fica só em Messages.MentionsAll.
+ */
+@assert.unique: {Mention: [
+    Message,
+    User
+]}
+entity MessageMentions : cuid {
+    Message : Association to Messages @mandatory;
+    User    : Association to Users @mandatory;
 }
 
 /**

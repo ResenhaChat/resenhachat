@@ -6,6 +6,7 @@ import { AbstractError, ValidationError } from '@/errors';
 import { PUSH_DEFAULT_APP_URL, PUSH_DEFAULT_VAPID_SUBJECT, PUSH_LIMITS, PUSH_LOCALE, PUSH_SEND_OPTIONS, PUSH_UNUSABLE_STATUSES } from '@/constants/push';
 import { Messages } from '@/infrastructure/Messages';
 import { MessageModel } from '@/models/message';
+import { MentionTargets } from '@/models/mention-targets';
 import { PushSubscriptionModel } from '@/models/push-subscription';
 import { RealtimeHub } from '@/realtime/hub';
 import { ConversationRepository } from '@/repositories/conversation';
@@ -21,6 +22,17 @@ type PushPayload = {
     body: string;
     tag: string;
     url: string;
+};
+
+type RecipientIds = {
+    Mentioned: string[];
+    Regular: string[];
+};
+
+type NotificationContext = {
+    SenderName: string;
+    ConversationName: string;
+    Direct: boolean;
 };
 
 type NormalizedSubscription = {
@@ -159,7 +171,7 @@ export class PushServiceImplementation extends BaseServiceImplementation<PushSub
     }
 
 
-    public async notifyNewMessage(Message: MessageModel): Promise<void> {
+    public async notifyNewMessage(Message: MessageModel, Mentions: MentionTargets): Promise<void> {
 
         if (!this.vapidConfigured || Message.Kind === SYSTEM_KIND) {
             return;
@@ -167,7 +179,7 @@ export class PushServiceImplementation extends BaseServiceImplementation<PushSub
 
         try {
 
-            await cds.tx(() => this.deliverNewMessage(Message));
+            await cds.tx(() => this.deliverNewMessage(Message, Mentions));
 
         } catch (oError) {
 
@@ -178,37 +190,51 @@ export class PushServiceImplementation extends BaseServiceImplementation<PushSub
     }
 
 
-    private async deliverNewMessage(Message: MessageModel): Promise<void> {
+    /** Quem foi mencionado recebe o aviso de menção (uma vez, mesmo silenciado); os demais seguem a regra comum. */
+    private async deliverNewMessage(Message: MessageModel, Mentions: MentionTargets): Promise<void> {
 
-        const aRecipientIds = await this.recipientIds(Message);
-        const aSubscriptions = await this.Repository.findByUserIds(aRecipientIds);
+        const oRecipients = await this.recipientsOf(Message, Mentions);
+        const aMentionedSubscriptions = await this.Repository.findByUserIds(oRecipients.Mentioned);
+        const aRegularSubscriptions = await this.Repository.findByUserIds(oRecipients.Regular);
 
-        if (!aSubscriptions.length) {
+        if (!aMentionedSubscriptions.length && !aRegularSubscriptions.length) {
             return;
         }
 
-        await this.deliver(aSubscriptions, await this.newMessagePayload(Message));
+        const oContext = await this.contextOf(Message);
+
+        if (aMentionedSubscriptions.length) {
+            await this.deliver(aMentionedSubscriptions, await this.payloadOf(Message, this.mentionTitleOf(oContext)));
+        }
+
+        if (aRegularSubscriptions.length) {
+            await this.deliver(aRegularSubscriptions, await this.payloadOf(Message, this.messageTitleOf(oContext)));
+        }
 
     }
 
 
-    /** Membros da conversa, exceto remetente, quem está online no hub, mutados e com notificações desligadas. */
-    private async recipientIds(Message: MessageModel): Promise<string[]> {
+    /** Menção fura o silêncio (só offline, com notificações ligadas); o resto: membros, exceto remetente, offline, sem silêncio e com notificações ligadas. */
+    private async recipientsOf(Message: MessageModel, Mentions: MentionTargets): Promise<RecipientIds> {
 
         const sNow = new Date().toISOString();
         const aMemberIds = await this.Members.findUserIds(Message.ConversationId);
         const aMutedIds = await this.Members.findMutedUserIds(Message.ConversationId, sNow);
-        const aCandidateIds = aMemberIds.filter((sUserId) => sUserId !== Message.SenderId
-            && !aMutedIds.includes(sUserId)
-            && !this.Hub.isOnline(sUserId));
-        const aDisabledIds = await this.Users.findNotificationsDisabled(aCandidateIds);
+        const aOfflineIds = aMemberIds.filter((sUserId) => sUserId !== Message.SenderId && !this.Hub.isOnline(sUserId));
+        const aMentionedIds = (Mentions.All ? aMemberIds : Mentions.UserIds).filter((sUserId) => aOfflineIds.includes(sUserId));
+        const aCandidateIds = aOfflineIds.filter((sUserId) => !aMutedIds.includes(sUserId));
+        const aDisabledIds = await this.Users.findNotificationsDisabled([...new Set([...aMentionedIds, ...aCandidateIds])]);
+        const aMentioned = aMentionedIds.filter((sUserId) => !aDisabledIds.includes(sUserId));
 
-        return aCandidateIds.filter((sUserId) => !aDisabledIds.includes(sUserId));
+        return {
+            Mentioned: aMentioned,
+            Regular: aCandidateIds.filter((sUserId) => !aMentioned.includes(sUserId) && !aDisabledIds.includes(sUserId))
+        };
 
     }
 
 
-    private async newMessagePayload(Message: MessageModel): Promise<PushPayload> {
+    private async contextOf(Message: MessageModel): Promise<NotificationContext> {
 
         const oSender = await this.Users.findById(Message.SenderId as string);
         const oConversation = await this.Conversations.findById(Message.ConversationId);
@@ -216,7 +242,36 @@ export class PushServiceImplementation extends BaseServiceImplementation<PushSub
         const bDirect = oConversation?.Kind === DIRECT_KIND || !oConversation?.Name;
 
         return {
-            title: bDirect ? sSenderName : `${sSenderName} · ${oConversation?.Name}`,
+            SenderName: sSenderName,
+            ConversationName: oConversation?.Name ?? '',
+            Direct: bDirect
+        };
+
+    }
+
+
+    private messageTitleOf(Context: NotificationContext): string {
+
+        return Context.Direct ? Context.SenderName : `${Context.SenderName} · ${Context.ConversationName}`;
+
+    }
+
+
+    private mentionTitleOf(Context: NotificationContext): string {
+
+        if (Context.Direct) {
+            return Messages.text('push.mentionDirect', PUSH_LOCALE, { sender: Context.SenderName });
+        }
+
+        return Messages.text('push.mention', PUSH_LOCALE, { sender: Context.SenderName, conversation: Context.ConversationName });
+
+    }
+
+
+    private async payloadOf(Message: MessageModel, sTitle: string): Promise<PushPayload> {
+
+        return {
+            title: sTitle,
             body: await this.messageBody(Message),
             tag: Message.ConversationId,
             url: `${this.appUrl()}#/c/${Message.ConversationId}`
