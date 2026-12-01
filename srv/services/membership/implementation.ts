@@ -102,10 +102,18 @@ export class MembershipServiceImplementation extends BaseServiceImplementation<C
             await this.Members.remove(sConversationId, sTargetId);
             await this.SystemMessages.announce(Request, sConversationId, { Key: 'system.memberRemoved', ActorId: UserId, TargetId: sTargetId });
 
-            Request.on('succeeded', () => this.Hub.publish(aUserIds, {
-                type: 'members.changed',
-                payload: { ConversationId: sConversationId }
-            }));
+            Request.on('succeeded', () => {
+
+                this.Hub.publish(aUserIds.filter((sId) => sId !== sTargetId), {
+                    type: 'members.changed',
+                    payload: { ConversationId: sConversationId }
+                });
+                this.Hub.publish([sTargetId], {
+                    type: 'conversation.left',
+                    payload: { ConversationId: sConversationId, Reason: 'removed' }
+                });
+
+            });
 
             return right(true);
 
@@ -148,10 +156,18 @@ export class MembershipServiceImplementation extends BaseServiceImplementation<C
                 await this.SystemMessages.announce(Request, sConversationId, { Key: 'system.becameOwner', ActorId: UserId, TargetId: oSuccessor.UserId });
             }
 
-            Request.on('succeeded', () => this.Hub.publish(aUserIds, {
-                type: 'members.changed',
-                payload: { ConversationId: sConversationId }
-            }));
+            Request.on('succeeded', () => {
+
+                this.Hub.publish(aUserIds.filter((sId) => sId !== UserId), {
+                    type: 'members.changed',
+                    payload: { ConversationId: sConversationId }
+                });
+                this.Hub.publish([UserId], {
+                    type: 'conversation.left',
+                    payload: { ConversationId: sConversationId, Reason: 'left' }
+                });
+
+            });
 
             return right(true);
 

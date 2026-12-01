@@ -142,6 +142,10 @@ export class ListingServiceImplementation extends BaseServiceImplementation<Conv
     public async applyViewStates(UserId: string, Rows: Message | Message[] | undefined): Promise<void> {
 
         const aRows = this.toArray(Rows).filter((oRow) => !!oRow.ID);
+
+        // Virtuais sempre presentes (null fora de view-once): o UI5 acusa erro de drill-down em propriedade ausente.
+        aRows.forEach((oRow) => Object.assign(oRow, { ViewedByMe: null, ViewCount: null, IsExpired: null }));
+
         const aInfo = await this.MessageItems.findViewOnceInfo(aRows.map((oRow) => oRow.ID as string));
         const oSenders = new Map<string, string | null>(aInfo.map((oInfo): [string, string | null] => [oInfo.ID, oInfo.Sender_ID]));
 
