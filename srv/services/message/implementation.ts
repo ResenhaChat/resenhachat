@@ -1,13 +1,15 @@
 import { Request } from '@sap/cds';
 import { Either, left, right } from '@sweet-monads/either';
 import { Message } from '@models/ChatService';
-import { AbstractError, ValidationError } from '@/errors';
+import { AbstractError, NotFoundError, PermissionDenied, ValidationError } from '@/errors';
 import { LAST_MESSAGE_PREVIEW_LENGTH, SYSTEM_MESSAGE_LOCALE } from '@/constants/conversations';
-import { MESSAGE_LIMITS } from '@/constants/message-limits';
+import { EDIT_WINDOW_MINUTES } from '@/constants/message-limits';
 import { Messages } from '@/infrastructure/Messages';
+import { MessageText } from '@/infrastructure/MessageText';
 import { SystemText } from '@/infrastructure/SystemText';
 import { AttachmentModel } from '@/models/attachment';
 import { MessageModel } from '@/models/message';
+import { AttachmentRepository } from '@/repositories/attachment';
 import { ConversationMemberRepository } from '@/repositories/conversation-member';
 import { ConversationRepository } from '@/repositories/conversation';
 import { MessageRepository } from '@/repositories/message';
@@ -15,7 +17,7 @@ import { RealtimeHub } from '@/realtime/hub';
 import { AccessService } from '@/services/access';
 import { MediaService } from '@/services/media';
 import { PushService } from '@/services/push';
-import { MessageService, SendMessageInput } from './protocols';
+import { EditMessageInput, MessageService, SendMessageInput } from './protocols';
 import { BaseServiceImplementation } from '../base/implementation';
 
 type LastMessage = {
@@ -33,7 +35,8 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
         private readonly Hub: RealtimeHub,
         private readonly Push: PushService,
         private readonly Media: MediaService,
-        private readonly Access: AccessService
+        private readonly Access: AccessService,
+        private readonly Attachments: AttachmentRepository
     ) {
 
         super();
@@ -95,7 +98,38 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
     }
 
 
-    private validate(Input: SendMessageInput): Either<AbstractError, boolean> {
+    public async editMessage(UserId: string, Input: EditMessageInput, Request: Request): Promise<Either<AbstractError, Message>> {
+
+        return this.execute(async () => {
+
+            const oFound = await this.requireEditable(UserId, Input.Message_ID);
+
+            if (oFound.isLeft()) {
+                return left(oFound.value);
+            }
+
+            const oMessage = oFound.value;
+            const sText = MessageText.normalize(Input.Text);
+            const oText = MessageText.check(sText, oMessage.Kind === 'Text');
+
+            if (oText.isLeft()) {
+                return left(oText.value);
+            }
+
+            if ((oMessage.Text ?? '') !== sText) {
+                await this.applyEdit(oMessage, sText, Request);
+            }
+
+            const oSaved = await this.Repository.findById(oMessage.Id) as MessageModel;
+
+            return right({ ...oSaved.toEntityObject(), CanEdit: true } as Message);
+
+        });
+
+    }
+
+
+    private validate(Input: SendMessageInput): Either<AbstractError, string> {
 
         if (this.isBlank(Input.Conversation_ID)) {
             return left(new ValidationError('error.conversationRequired'));
@@ -105,26 +139,13 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
             return left(new ValidationError('error.viewOnceNotAllowed'));
         }
 
-        if (Input.IsViewOnce && this.textOf(Input)) {
+        const sText = MessageText.normalize(Input.Text);
+
+        if (Input.IsViewOnce && sText) {
             return left(new ValidationError('error.viewOnceNoCaption'));
         }
 
-        if (!Input.Upload_ID && this.isBlank(Input.Text)) {
-            return left(new ValidationError('error.messageTextRequired'));
-        }
-
-        if (this.textOf(Input).length > MESSAGE_LIMITS.maxTextLength) {
-            return left(new ValidationError('error.messageTextTooLong', { max: MESSAGE_LIMITS.maxTextLength }));
-        }
-
-        return right(true);
-
-    }
-
-
-    private textOf(Input: SendMessageInput): string {
-
-        return typeof Input.Text === 'string' ? Input.Text.trim() : '';
+        return MessageText.check(sText, !Input.Upload_ID);
 
     }
 
@@ -137,11 +158,81 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
 
         const oReplied = await this.Repository.findById(ReplyToId);
 
-        if (!oReplied || oReplied.ConversationId !== ConversationId) {
-            return left(new ValidationError('error.replyToInvalid'));
+        if (!oReplied || oReplied.ConversationId !== ConversationId || oReplied.IsSystem || oReplied.IsDeleted) {
+            return left(new ValidationError('error.replyNotAllowed'));
         }
 
         return right(true);
+
+    }
+
+
+    private async requireEditable(UserId: string, MessageId?: string): Promise<Either<AbstractError, MessageModel>> {
+
+        const oVisible = await this.findVisibleMessage(UserId, MessageId);
+
+        if (oVisible.isLeft()) {
+            return oVisible;
+        }
+
+        const oMessage = oVisible.value;
+
+        if (!oMessage.isSentBy(UserId)) {
+            return left(new PermissionDenied('error.editNotOwner'));
+        }
+
+        if (!oMessage.AllowsEdit) {
+            return left(new ValidationError('error.editNotAllowed'));
+        }
+
+        if (!oMessage.isWithinEditWindow(Date.now())) {
+            return left(new ValidationError('error.editExpired', { minutes: EDIT_WINDOW_MINUTES }));
+        }
+
+        return right(oMessage);
+
+    }
+
+
+    private async findVisibleMessage(UserId: string, MessageId?: string): Promise<Either<AbstractError, MessageModel>> {
+
+        const oMessage = this.isBlank(MessageId) ? null : await this.Repository.findById(MessageId as string);
+        const oMembership = oMessage ? await this.Members.findMembership(oMessage.ConversationId, UserId) : null;
+
+        if (!oMessage || !oMembership) {
+            return left(new NotFoundError('error.messageNotFound'));
+        }
+
+        const oPoster = await this.Access.requirePoster(oMessage.ConversationId, UserId);
+
+        if (oPoster.isLeft()) {
+            return left(oPoster.value);
+        }
+
+        return right(oMessage);
+
+    }
+
+
+    private async applyEdit(Message: MessageModel, Text: string, Request: Request): Promise<void> {
+
+        await this.Repository.updateText(Message.Id, Text || null, new Date().toISOString());
+        await this.refreshLastMessage(Message, Text);
+        await this.publishUpdated(Request, Message);
+
+    }
+
+
+    private async refreshLastMessage(Message: MessageModel, Text: string): Promise<void> {
+
+        if (!Message.CreatedAt) {
+            return;
+        }
+
+        const oUpload = Message.Kind === 'Text' ? null : await this.Attachments.findByMessageId(Message.Id);
+        const oLast = this.lastMessageOf(Text, oUpload, false);
+
+        await this.Conversations.updateLastMessagePreviewIf(Message.ConversationId, Message.CreatedAt, oLast.Text, oLast.Key, oLast.Args);
 
     }
 
@@ -161,9 +252,8 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
 
     private async store(ConversationId: string, UserId: string, Input: SendMessageInput, Upload: AttachmentModel | null): Promise<MessageModel> {
 
-        const sText = this.textOf(Input);
+        const sText = MessageText.normalize(Input.Text);
         const bViewOnce = Input.IsViewOnce === true;
-        const oLast = this.lastMessageOf(sText, Upload, bViewOnce);
         const oNew = MessageModel.with({
             Id: this.generateUUID(),
             ConversationId,
@@ -179,10 +269,19 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
         const oSaved = await this.Repository.findById(oNew.Id) as MessageModel;
         const sCreatedAt = oSaved.CreatedAt as string;
 
-        await this.Conversations.updateLastMessage(ConversationId, sCreatedAt, oLast.Text, oLast.Key, oLast.Args);
+        await this.writeLastMessage(ConversationId, sCreatedAt, sText, Upload, bViewOnce);
         await this.Members.markRead(ConversationId, UserId, sCreatedAt);
 
         return oSaved;
+
+    }
+
+
+    private async writeLastMessage(ConversationId: string, LastMessageAt: string, Text: string, Upload: AttachmentModel | null, ViewOnce: boolean): Promise<void> {
+
+        const oLast = this.lastMessageOf(Text, Upload, ViewOnce);
+
+        await this.Conversations.updateLastMessage(ConversationId, LastMessageAt, oLast.Text, oLast.Key, oLast.Args);
 
     }
 
@@ -215,6 +314,22 @@ export class MessageServiceImplementation extends BaseServiceImplementation<Mess
                 payload: { ConversationId: Message.ConversationId, MessageId: Message.Id, SenderId: Message.SenderId ?? null }
             });
             this.Push.notifyNewMessage(Message);
+
+        });
+
+    }
+
+
+    private async publishUpdated(Request: Request, Message: MessageModel): Promise<void> {
+
+        const aUserIds = await this.Members.findUserIds(Message.ConversationId);
+
+        Request.on('succeeded', () => {
+
+            this.Hub.publish(aUserIds, {
+                type: 'message.updated',
+                payload: { ConversationId: Message.ConversationId, MessageId: Message.Id }
+            });
 
         });
 

@@ -62,6 +62,8 @@ service ChatService {
             where: 'exists Members[User.ID = $user and (Role = ''Owner'' or Role = ''Admin'')]'
         }
     ]
+    /** $expand=Messages nao aplica o restrict nem o after READ de Messages: a leitura de mensagens so pela navegacao. */
+    @Capabilities.ExpandRestrictions.NonExpandableProperties: [Messages]
     entity Conversations as
         projection on entities.Conversations {
             ID,
@@ -162,7 +164,8 @@ service ChatService {
             Attachment   : redirected to Attachments,
             virtual ViewedByMe : Boolean,
             virtual ViewCount  : Integer,
-            virtual IsExpired  : Boolean
+            virtual IsExpired  : Boolean,
+            virtual CanEdit    : Boolean
         } excluding {
             Reactions,
             Views,
@@ -222,6 +225,7 @@ service ChatService {
 
     action CreateUpload(Conversation_ID: UUID, Kind: String(10), MimeType: String(100), FileName: String(255), Size: Integer, Width: Integer, Height: Integer, DurationSeconds: Integer) returns Uploads;
     action SendMessage(Conversation_ID: UUID, Text: String(4000), ReplyTo_ID: UUID, Upload_ID: UUID, IsViewOnce: Boolean) returns Messages;
+    action EditMessage(Message_ID: UUID, Text: String(4000)) returns Messages;
     action MarkAsRead(Conversation_ID: UUID);
     action StartDirect(User_ID: UUID) returns Conversations;
     action CreateConversation(Kind: String(10), Name: String(80), Description: String(500), MemberIds: many UUID, IsPublic: Boolean, OnlyAdminsCanPost: Boolean) returns Conversations;

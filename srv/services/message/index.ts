@@ -1,1 +1,1 @@
-export type { MessageService, SendMessageInput } from './protocols';
+export type { EditMessageInput, MessageService, SendMessageInput } from './protocols';

@@ -1,7 +1,7 @@
 import cds from '@sap/cds';
 import { Messages } from '@models/apps/dflc/resenha/entities';
 import { MessageModel } from '@/models/message';
-import { MessageRepository, ViewOnceInfo } from './protocols';
+import { MessageRepository } from './protocols';
 import { BaseRepositoryImplementation } from '../base/implementation';
 
 export class MessageRepositoryImplementation extends BaseRepositoryImplementation<MessageModel> implements MessageRepository {
@@ -24,17 +24,26 @@ export class MessageRepositoryImplementation extends BaseRepositoryImplementatio
     }
 
 
-    public async findViewOnceInfo(Ids: string[]): Promise<ViewOnceInfo[]> {
+    public async updateText(Id: string, Text: string | null, EditedAt: string): Promise<void> {
+
+        await cds.run(UPDATE(this.getEntity()).set({ Text, EditedAt }).where({ ID: Id }));
+
+    }
+
+
+    public async findAccessStates(Ids: string[]): Promise<MessageModel[]> {
 
         if (!Ids.length) {
             return [];
         }
 
-        const oRows: ViewOnceInfo[] = await cds.run(
-            SELECT.from(this.getEntity()).columns('ID', 'Sender_ID').where({ ID: { in: Ids }, IsViewOnce: true })
+        const oRows = await cds.run(
+            SELECT.from(this.getEntity())
+                .columns('ID', 'Conversation_ID', 'Sender_ID', 'Kind', 'IsViewOnce', 'DeletedAt', 'createdAt')
+                .where({ ID: { in: Ids } })
         );
 
-        return oRows;
+        return this.mapResult(oRows);
 
     }
 

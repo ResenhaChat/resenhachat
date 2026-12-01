@@ -19,7 +19,7 @@ export class ListingRouteImplementation extends BaseRouteImplementation<Conversa
         Service.after('READ', Service.entities.Members, this.applyMembers.bind(this));
         Service.after('READ', Service.entities.PublicChannels, this.applyChannels.bind(this));
         Service.after('READ', Service.entities.Messages, this.translateMessages.bind(this));
-        Service.after('READ', Service.entities.Messages, this.applyViewStates.bind(this));
+        Service.after('READ', Service.entities.Messages, this.applyMessageStates.bind(this));
 
     }
 
@@ -58,9 +58,9 @@ export class ListingRouteImplementation extends BaseRouteImplementation<Conversa
     }
 
 
-    private async applyViewStates(Rows: unknown, Request: Request): Promise<void> {
+    private async applyMessageStates(Rows: unknown, Request: Request): Promise<void> {
 
-        await this.Controller.applyViewStates(Request.user.id, Rows as Message | Message[] | undefined);
+        await this.Controller.applyMessageStates(Request.user.id, Rows as Message | Message[] | undefined);
 
     }
 

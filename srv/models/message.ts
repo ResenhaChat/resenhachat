@@ -1,5 +1,10 @@
 import { Message, Messages } from '@models/apps/dflc/resenha/entities';
+import { EDIT_WINDOW_MINUTES } from '@/constants/message-limits';
 import { AuditProperties, BaseModel } from './base';
+
+const MINUTE_MILLIS = 60 * 1000;
+
+const FRACTION_BEYOND_MILLIS_PATTERN = /(\.\d{3})\d+/;
 
 export type MessageProperties = AuditProperties & {
     Id: string;
@@ -59,6 +64,27 @@ export class MessageModel extends BaseModel {
     public get SystemArgs(): string | undefined { return this.properties.SystemArgs; }
 
     public get CreatedAt() { return this.properties.CreatedAt; }
+
+    public get IsSystem(): boolean { return this.properties.Kind === 'System'; }
+
+    public get IsDeleted(): boolean { return !!this.properties.DeletedAt; }
+
+    public get AllowsEdit(): boolean { return !this.IsSystem && this.properties.Kind !== 'Audio' && !this.IsViewOnce && !this.IsDeleted; }
+
+    public isSentBy(UserId: string): boolean {
+
+        return this.SenderId === UserId;
+
+    }
+
+
+    public isWithinEditWindow(Now: number): boolean {
+
+        const iCreatedAt = Date.parse((this.CreatedAt ?? '').replace(FRACTION_BEYOND_MILLIS_PATTERN, '$1'));
+
+        return Now - iCreatedAt <= EDIT_WINDOW_MINUTES * MINUTE_MILLIS;
+
+    }
 
     public toEntityObject(): Message {
 

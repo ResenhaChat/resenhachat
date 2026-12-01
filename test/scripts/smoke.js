@@ -343,6 +343,158 @@ async function viewOnceChecks(sDavi, sAna, sJoao, oAnaWs) {
     oDaviWs.socket.close();
 }
 
+const sendMessage = (sToken, Body) => http('POST', '/service/Chat/SendMessage', sToken, Body);
+
+const editMessage = (sToken, Body) => http('POST', '/service/Chat/EditMessage', sToken, Body);
+
+const messageOf = (oResult) => oResult.body.value?.[0];
+
+async function editTextChecks(sDavi, sAna, sMessageId) {
+    const oBefore = await http('GET', `/service/Chat/Conversations(${GERAL})?$select=LastMessage,LastMessageAt`, sDavi);
+    const oEdit = await editMessage(sDavi, { Message_ID: sMessageId, Text: '  Texto editado  ' });
+    check('EditMessage do proprio texto = 200 com Text trim', oEdit.status === 200 && oEdit.body.Text === 'Texto editado', oEdit);
+
+    const oState = await http('GET', `/service/Chat/Messages?$filter=ID eq ${sMessageId}&$select=ID,Text,EditedAt,CanEdit`, sDavi);
+    check('EditedAt preenchido e Text gravado', !!messageOf(oState).EditedAt && messageOf(oState).Text === 'Texto editado', oState.body);
+    check('CanEdit true para o remetente', messageOf(oState).CanEdit === true, oState.body);
+    const oAnaView = await http('GET', `/service/Chat/Messages?$filter=ID eq ${sMessageId}&$select=ID,CanEdit`, sAna);
+    check('CanEdit false para outro membro', messageOf(oAnaView)?.CanEdit === false, oAnaView.body);
+
+    const oAfter = await http('GET', `/service/Chat/Conversations(${GERAL})?$select=LastMessage,LastMessageAt`, sDavi);
+    check('prévia da ultima mensagem atualizada sem mudar LastMessageAt', oAfter.body.LastMessage === 'Texto editado' && oAfter.body.LastMessageAt === oBefore.body.LastMessageAt, oAfter.body);
+
+    const sEditedAt = messageOf(oState).EditedAt;
+    const oSame = await editMessage(sDavi, { Message_ID: sMessageId, Text: 'Texto editado' });
+    const oSameState = await http('GET', `/service/Chat/Messages?$filter=ID eq ${sMessageId}&$select=ID,EditedAt`, sDavi);
+    check('mesmo texto = 200 sem alterar EditedAt', oSame.status === 200 && messageOf(oSameState).EditedAt === sEditedAt, oSame);
+
+    check('outro membro editar = 403', (await editMessage(sAna, { Message_ID: sMessageId, Text: 'invasao' })).status === 403);
+    check('texto vazio em mensagem de texto = 400', (await editMessage(sDavi, { Message_ID: sMessageId, Text: '   ' })).status === 400);
+}
+
+async function editMediaAndLimitChecks(sDavi) {
+    const sPng = await sharp({ create: { width: 20, height: 20, channels: 3, background: '#c33' } }).png().toBuffer();
+    const sOgg = Buffer.concat([Buffer.from('OggS'), Buffer.alloc(64, 4)]);
+
+    const oImage = await createUpload(sDavi, { Conversation_ID: GERAL, Kind: 'Image', MimeType: 'image/png', FileName: 'legenda.png', Size: sPng.length });
+    await raw('PUT', `/service/Chat/Uploads(${oImage.body.ID})/Content`, sDavi, sPng, { 'Content-Type': 'image/png' });
+    const oPhoto = await sendMessage(sDavi, { Conversation_ID: GERAL, Text: 'Legenda antiga', Upload_ID: oImage.body.ID });
+    const oPhotoEdit = await editMessage(sDavi, { Message_ID: oPhoto.body.ID, Text: 'Legenda nova' });
+    check('legenda de foto editavel = 200', oPhotoEdit.status === 200 && oPhotoEdit.body.Text === 'Legenda nova', oPhotoEdit);
+    const oPhotoState = await http('GET', `/service/Chat/Messages?$filter=ID eq ${oPhoto.body.ID}&$select=ID,CanEdit`, sDavi);
+    check('CanEdit true na foto do remetente', messageOf(oPhotoState).CanEdit === true, oPhotoState.body);
+
+    const oAudioUpload = await createUpload(sDavi, { Conversation_ID: GERAL, Kind: 'Audio', MimeType: 'audio/ogg', FileName: 'editar.ogg', Size: sOgg.length, DurationSeconds: 2 });
+    await raw('PUT', `/service/Chat/Uploads(${oAudioUpload.body.ID})/Content`, sDavi, sOgg, { 'Content-Type': 'audio/ogg' });
+    const oAudio = await sendMessage(sDavi, { Conversation_ID: GERAL, Upload_ID: oAudioUpload.body.ID });
+    check('audio nao editavel = 400', (await editMessage(sDavi, { Message_ID: oAudio.body.ID, Text: 'x' })).status === 400);
+
+    const oViewUpload = await createUpload(sDavi, { Conversation_ID: GERAL, Kind: 'Audio', MimeType: 'audio/ogg', FileName: 'vo-editar.ogg', Size: sOgg.length, DurationSeconds: 2 });
+    await raw('PUT', `/service/Chat/Uploads(${oViewUpload.body.ID})/Content`, sDavi, sOgg, { 'Content-Type': 'audio/ogg' });
+    const oView = await sendMessage(sDavi, { Conversation_ID: GERAL, Upload_ID: oViewUpload.body.ID, IsViewOnce: true });
+    check('visualizacao unica nao editavel = 400', (await editMessage(sDavi, { Message_ID: oView.body.ID, Text: 'x' })).status === 400);
+
+    const oExpired = await editMessage(sDavi, { Message_ID: 'b0000000-0000-4000-8000-000000000001', Text: 'tarde demais' });
+    check('mensagem com mais de 15 min = 400 editExpired', oExpired.status === 400 && JSON.stringify(oExpired.body).includes('15'), oExpired.body);
+}
+
+async function replyChecks(sDavi, sAna, sGeralMessageId) {
+    const oProject = await sendMessage(sDavi, { Conversation_ID: PROJETO, Text: 'Mensagem do projeto' });
+    check('responder mensagem de outra conversa = 400', (await sendMessage(sDavi, { Conversation_ID: GERAL, Text: 'resposta', ReplyTo_ID: oProject.body.ID })).status === 400, oProject.body);
+
+    const oReplyGroup = await http('POST', '/service/Chat/CreateConversation', sDavi, { Kind: 'Group', Name: 'Respostas', MemberIds: [ANA] });
+    const sReplyGroupId = oReplyGroup.body.ID;
+    const oGroupMessages = await http('GET', `/service/Chat/Messages?$filter=Conversation_ID eq ${sReplyGroupId}&$orderby=createdAt`, sDavi);
+    const sSystemId = messageOf(oGroupMessages).ID;
+    check('mensagem de sistema nao editavel (403 sem remetente)', (await editMessage(sDavi, { Message_ID: sSystemId, Text: 'x' })).status === 403);
+    const oSystemState = await http('GET', `/service/Chat/Messages?$filter=ID eq ${sSystemId}&$select=ID,CanEdit`, sDavi);
+    check('CanEdit false na mensagem de sistema', messageOf(oSystemState).CanEdit === false, oSystemState.body);
+    check('responder mensagem de sistema = 400', (await sendMessage(sDavi, { Conversation_ID: sReplyGroupId, Text: 'oi', ReplyTo_ID: sSystemId })).status === 400);
+
+    const oReply = await sendMessage(sAna, { Conversation_ID: GERAL, Text: 'Respondendo', ReplyTo_ID: sGeralMessageId });
+    check('responder mensagem da propria conversa = 2xx', oReply.status < 300 && oReply.body.ReplyTo_ID === sGeralMessageId, oReply.body);
+    const oExpand = await http('GET', `/service/Chat/Messages?$filter=ID eq ${oReply.body.ID}&$select=ID,Text,CanEdit&$expand=ReplyTo($select=ID,Kind,Text,DeletedAt,IsViewOnce;$expand=Sender($select=ID,DisplayName),Attachment($select=Kind,FileName))`, sAna);
+    const oQuoted = messageOf(oExpand)?.ReplyTo;
+    check('ReplyTo expandido traz texto e remetente sem e-mail', oExpand.status === 200 && oQuoted?.ID === sGeralMessageId && oQuoted.Sender?.DisplayName && !('Email' in oQuoted.Sender), oExpand.body);
+    check('virtual CanEdit presente com ReplyTo expandido (autora = ana)', messageOf(oExpand).CanEdit === true, oExpand.body);
+
+    return sReplyGroupId;
+}
+
+async function editEventChecks(sDavi, sAna, sJoao, sMessageId, sGroupId) {
+    const oDaviWs = await connect(sDavi);
+    const oAnaWs = await connect(sAna);
+    const oJoaoWs = await connect(sJoao);
+    const oGroupMessage = await sendMessage(sDavi, { Conversation_ID: sGroupId, Text: 'Texto do grupo' });
+    await wait(300);
+
+    const oEdit = await editMessage(sDavi, { Message_ID: sMessageId, Text: 'Texto para WS' });
+    const oGroupEdit = await editMessage(sDavi, { Message_ID: oGroupMessage.body.ID, Text: 'Texto do grupo editado' });
+    await wait(400);
+
+    const aUpdated = (oWs, sId) => oWs.events.filter((o) => o.type === 'message.updated' && o.payload.MessageId === sId);
+    check('edicao gera uma vez message.updated para o autor (outras abas)', oEdit.status === 200 && aUpdated(oDaviWs, sMessageId).length === 1, oDaviWs.events);
+    check('message.updated chega ao outro membro', aUpdated(oAnaWs, sMessageId).length === 1 && aUpdated(oJoaoWs, sMessageId).length === 1, oAnaWs.events);
+    check('message.updated so traz IDs', aUpdated(oAnaWs, sMessageId)[0]?.payload.ConversationId === GERAL && !('Text' in aUpdated(oAnaWs, sMessageId)[0].payload), aUpdated(oAnaWs, sMessageId));
+
+    const oSameText = await editMessage(sDavi, { Message_ID: sMessageId, Text: 'Texto para WS' });
+    await wait(300);
+    check('mesmo texto = 200 e nao publica message.updated', oSameText.status === 200 && aUpdated(oAnaWs, sMessageId).length === 1, oAnaWs.events);
+
+    check('grupo: membro recebe message.updated', aUpdated(oAnaWs, oGroupMessage.body.ID).length === 1 && oGroupEdit.status === 200, oAnaWs.events);
+    check('grupo: nao membro nao recebe message.updated', aUpdated(oJoaoWs, oGroupMessage.body.ID).length === 0, oJoaoWs.events);
+
+    oDaviWs.socket.close();
+    oAnaWs.socket.close();
+    oJoaoWs.socket.close();
+}
+
+async function textLimitChecks(sDavi, sJoao) {
+    const oLong = await sendMessage(sDavi, { Conversation_ID: GERAL, Text: 'a'.repeat(4001) });
+    check('envio com 4001 caracteres = 400', oLong.status === 400, oLong.body);
+    const oShort = await sendMessage(sDavi, { Conversation_ID: GERAL, Text: 'texto curto' });
+    check('edicao com 4001 caracteres = 400', (await editMessage(sDavi, { Message_ID: oShort.body.ID, Text: 'a'.repeat(4001) })).status === 400);
+    check('texto so com zero-width (U+200B) = 400', (await sendMessage(sDavi, { Conversation_ID: GERAL, Text: '​​' })).status === 400);
+    check('edicao so com controles invisiveis = 400', (await editMessage(sDavi, { Message_ID: oShort.body.ID, Text: '​\u0007 ' })).status === 400);
+    const oProjectSecret = await sendMessage(sDavi, { Conversation_ID: PROJETO, Text: 'Segredo do projeto' });
+    check('nao membro editando = 404', (await editMessage(sJoao, { Message_ID: oProjectSecret.body.ID, Text: 'x' })).status === 404);
+    check('ReplyTo_ID inexistente = 400', (await sendMessage(sDavi, { Conversation_ID: GERAL, Text: 'resposta', ReplyTo_ID: '00000000-0000-4000-8000-0000000000ff' })).status === 400);
+}
+
+async function viewOnceReplyChecks(sDavi, sAna) {
+    const sOgg = Buffer.concat([Buffer.from('OggS'), Buffer.alloc(64, 5)]);
+    const oUpload = await createUpload(sDavi, { Conversation_ID: GERAL, Kind: 'Audio', MimeType: 'audio/ogg', FileName: 'resposta-vo.ogg', Size: sOgg.length, DurationSeconds: 2 });
+    await raw('PUT', `/service/Chat/Uploads(${oUpload.body.ID})/Content`, sDavi, sOgg, { 'Content-Type': 'audio/ogg' });
+    const oView = await sendMessage(sDavi, { Conversation_ID: GERAL, Upload_ID: oUpload.body.ID, IsViewOnce: true });
+    const oReply = await sendMessage(sAna, { Conversation_ID: GERAL, Text: 'Respondo a visualizacao', ReplyTo_ID: oView.body.ID });
+    check('responder visualizacao unica = 2xx', oReply.status < 300, oReply.body);
+    const oExpand = await http('GET', `/service/Chat/Messages?$filter=ID eq ${oReply.body.ID}&$select=ID&$expand=ReplyTo($select=ID,Kind,Text,DeletedAt,IsViewOnce)`, sAna);
+    const oQuoted = messageOf(oExpand)?.ReplyTo;
+    check('ReplyTo de visualizacao unica sem Text', oQuoted?.ID === oView.body.ID && oQuoted.IsViewOnce === true && oQuoted.Text === null, oExpand.body);
+}
+
+async function adminOnlyChannelChecks(sDavi, sAna) {
+    const oChannel = await http('POST', '/service/Chat/CreateConversation', sDavi, { Kind: 'Group', Name: 'So admins', MemberIds: [ANA] });
+    const sChannelId = oChannel.body.ID;
+    const oAnaPost = await sendMessage(sAna, { Conversation_ID: sChannelId, Text: 'mensagem da ana' });
+    const oDaviPost = await sendMessage(sDavi, { Conversation_ID: sChannelId, Text: 'mensagem do dono' });
+    const oRestrict = await http('PATCH', `/service/Chat/Conversations(${sChannelId})`, sDavi, { OnlyAdminsCanPost: true });
+    check('dono restringe a conversa a admins (<300)', oRestrict.status < 300, oRestrict.body);
+    check('membro comum nao edita no canal so-admins (403)', (await editMessage(sAna, { Message_ID: oAnaPost.body.ID, Text: 'editada' })).status === 403);
+    check('dono edita no canal so-admins (200)', (await editMessage(sDavi, { Message_ID: oDaviPost.body.ID, Text: 'mensagem do dono editada' })).status === 200);
+}
+
+async function editChecks(sDavi, sAna, sJoao) {
+    const oSent = await sendMessage(sDavi, { Conversation_ID: GERAL, Text: 'Texto para editar' });
+    await editTextChecks(sDavi, sAna, oSent.body.ID);
+    await editMediaAndLimitChecks(sDavi);
+    const sGroupId = await replyChecks(sDavi, sAna, oSent.body.ID);
+    await editEventChecks(sDavi, sAna, sJoao, oSent.body.ID, sGroupId);
+    await textLimitChecks(sDavi, sJoao);
+    await viewOnceReplyChecks(sDavi, sAna);
+    await adminOnlyChannelChecks(sDavi, sAna);
+}
+
 (async () => {
     const sDavi = await login('davi');
     const sAna = await login('ana@resenha.dev');
@@ -366,7 +518,9 @@ async function viewOnceChecks(sDavi, sAna, sJoao, oAnaWs) {
     const oJoaoAll = await http('GET', '/service/Chat/Messages', sJoao);
     check('joao so ve mensagens do Geral', oJoaoAll.body.value.length === 6, oJoaoAll.body.value.length);
     const oJoaoExpand = await http('GET', '/service/Chat/Conversations?$expand=Messages', sJoao);
-    check('expand Messages so do Geral', oJoaoExpand.body.value.length === 1 && oJoaoExpand.body.value[0].Messages.length === 6, oJoaoExpand.body);
+    check('expand Messages recusado (EXPAND_IS_RESTRICTED)', oJoaoExpand.status === 400 && oJoaoExpand.body.error.code === 'EXPAND_IS_RESTRICTED', oJoaoExpand.body);
+    const oJoaoNav = await http('GET', `/service/Chat/Conversations(${GERAL})/Messages`, sJoao);
+    check('navegacao Conversations(id)/Messages so do Geral', oJoaoNav.body.value.length === 6, oJoaoNav.body);
     const oJoaoMembers = await http('GET', `/service/Chat/Members?$filter=Conversation_ID eq ${PROJETO}`, sJoao);
     check('joao nao ve membros do grupo', oJoaoMembers.body.value.length === 0, oJoaoMembers.body);
     const oSend = await http('POST', '/service/Chat/SendMessage', sJoao, { Conversation_ID: PROJETO, Text: 'invasao' });
@@ -503,6 +657,7 @@ async function viewOnceChecks(sDavi, sAna, sJoao, oAnaWs) {
     await pdfThumbnailChecks(sAna);
     await audioChecks(sDavi, sAna);
     await viewOnceChecks(sDavi, sAna, sJoao, oAnaWs);
+    await editChecks(sDavi, sAna, sJoao);
     oAnaWs.socket.close();
     oJoaoWs.socket.close();
     process.exit(process.exitCode || 0);

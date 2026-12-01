@@ -40,9 +40,9 @@ export class ListingControllerImplementation extends BaseControllerImplementatio
     }
 
 
-    public async applyViewStates(UserId: string, Rows: Message | Message[] | undefined): Promise<void> {
+    public async applyMessageStates(UserId: string, Rows: Message | Message[] | undefined): Promise<void> {
 
-        await this.Service.applyViewStates(UserId, Rows);
+        await this.Service.applyMessageStates(UserId, Rows);
 
     }
 

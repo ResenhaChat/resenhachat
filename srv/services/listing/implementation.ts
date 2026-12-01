@@ -139,29 +139,45 @@ export class ListingServiceImplementation extends BaseServiceImplementation<Conv
     }
 
 
-    public async applyViewStates(UserId: string, Rows: Message | Message[] | undefined): Promise<void> {
+    public async applyMessageStates(UserId: string, Rows: Message | Message[] | undefined): Promise<void> {
 
         const aRows = this.toArray(Rows).filter((oRow) => !!oRow.ID);
 
-        // Virtuais sempre presentes (null fora de view-once): o UI5 acusa erro de drill-down em propriedade ausente.
+        // Virtuais de view-once sempre presentes (null fora de view-once): o UI5 acusa propriedade ausente.
         aRows.forEach((oRow) => Object.assign(oRow, { ViewedByMe: null, ViewCount: null, IsExpired: null }));
 
-        const aInfo = await this.MessageItems.findViewOnceInfo(aRows.map((oRow) => oRow.ID as string));
-        const oSenders = new Map<string, string | null>(aInfo.map((oInfo): [string, string | null] => [oInfo.ID, oInfo.Sender_ID]));
+        const aStates = await this.MessageItems.findAccessStates(aRows.map((oRow) => oRow.ID as string));
+        const oStates = new Map<string, MessageModel>(aStates.map((oState): [string, MessageModel] => [oState.Id, oState]));
+        const iNow = Date.now();
 
-        if (!oSenders.size) {
+        aRows.forEach((oRow) => {
+
+            const oState = oStates.get(oRow.ID as string);
+
+            oRow.CanEdit = !!oState && oState.isSentBy(UserId) && oState.AllowsEdit && oState.isWithinEditWindow(iNow);
+
+        });
+
+        await this.applyViewOnceStates(UserId, aRows.filter((oRow) => oStates.get(oRow.ID as string)?.IsViewOnce), oStates);
+
+    }
+
+
+    private async applyViewOnceStates(UserId: string, Rows: Message[], States: Map<string, MessageModel>): Promise<void> {
+
+        if (!Rows.length) {
             return;
         }
 
-        const aIds = [...oSenders.keys()];
+        const aIds = Rows.map((oRow) => oRow.ID as string);
         const oViewers = this.viewersOf(await this.Views.findByMessageIds(aIds));
         const aExpired = new Set(await this.Attachments.findExpiredMessageIds(aIds));
 
-        aRows.filter((oRow) => oSenders.has(oRow.ID as string)).forEach((oRow) => {
+        Rows.forEach((oRow) => {
 
             const sId = oRow.ID as string;
             const aViewerIds = oViewers.get(sId) ?? [];
-            const bSender = oSenders.get(sId) === UserId;
+            const bSender = States.get(sId)?.SenderId === UserId;
 
             Object.assign(oRow, {
                 ViewedByMe: bSender || aViewerIds.includes(UserId),

@@ -12,6 +12,12 @@ export type SendMessageInput = {
     IsViewOnce?: boolean;
 };
 
+export type EditMessageInput = {
+    Message_ID?: string;
+    Text?: string;
+};
+
 export interface MessageService extends BaseService<Message> {
     sendMessage(UserId: string, Input: SendMessageInput, Request: Request): Promise<Either<AbstractError, Message>>;
+    editMessage(UserId: string, Input: EditMessageInput, Request: Request): Promise<Either<AbstractError, Message>>;
 }

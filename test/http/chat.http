@@ -41,6 +41,31 @@ Content-Type: application/json
     "Text": "Ola, resenha!"
 }
 
+### Responder mensagem (ReplyTo_ID precisa ser de outra mensagem desta conversa, nao System e nao excluida)
+POST {{chat}}/SendMessage
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "Conversation_ID": "{{geral}}",
+    "Text": "Respondendo!",
+    "ReplyTo_ID": "b0000000-0000-4000-8000-000000000001"
+}
+
+### Ler a mensagem respondida junto (ReplyTo expandido)
+GET {{chat}}/Messages?$filter=ReplyTo_ID eq b0000000-0000-4000-8000-000000000001&$select=ID,Text,CanEdit&$expand=ReplyTo($select=ID,Kind,Text,DeletedAt,IsViewOnce;$expand=Sender($select=ID,DisplayName),Attachment($select=Kind,FileName))
+Authorization: Bearer {{token}}
+
+### Editar mensagem (so quem enviou, ate 15 min; texto puro edita o texto, foto/video/arquivo edita a legenda; audio, visualizacao unica e System nao)
+POST {{chat}}/EditMessage
+Authorization: Bearer {{token}}
+Content-Type: application/json
+
+{
+    "Message_ID": "00000000-0000-0000-0000-000000000000",
+    "Text": "Bom dia, resenha! (editada)"
+}
+
 ### Marcar como lida
 POST {{chat}}/MarkAsRead
 Authorization: Bearer {{token}}

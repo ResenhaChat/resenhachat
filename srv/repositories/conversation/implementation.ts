@@ -98,6 +98,17 @@ export class ConversationRepositoryImplementation extends BaseRepositoryImplemen
     }
 
 
+    public async updateLastMessagePreviewIf(Id: string, ExpectedLastMessageAt: string, LastMessage: string, LastMessageKey?: string, LastMessageArgs?: string): Promise<void> {
+
+        await cds.run(UPDATE(this.getEntity()).set({
+            LastMessage,
+            LastMessageKey: LastMessageKey ?? null,
+            LastMessageArgs: LastMessageArgs ?? null
+        }).where({ ID: Id, LastMessageAt: ExpectedLastMessageAt }));
+
+    }
+
+
     public async bumpAvatarVersion(Id: string): Promise<void> {
 
         await cds.run(UPDATE(this.getEntity()).set({ AvatarVersion: { '+=': 1 } }).where({ ID: Id }));
