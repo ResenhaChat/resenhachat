@@ -3,6 +3,7 @@ import type { IncomingMessage, Server } from 'http';
 import type { Duplex } from 'stream';
 import { WebSocket, WebSocketServer, type RawData } from 'ws';
 import {
+    CHAT_ACTIVITIES,
     TYPING_MAX_TRACKED_CONVERSATIONS,
     TYPING_THROTTLE_MILLIS,
     WS_EXPIRED_CLOSE_CODE,
@@ -13,7 +14,7 @@ import {
 } from '@/constants/realtime';
 import { JwtTokens, VerifiedToken } from '@/infrastructure/JwtTokens';
 import { PresenceService } from '@/services/presence';
-import { ClientEvent } from '../events';
+import { ChatActivity, ClientEvent } from '../events';
 import { RealtimeHub } from '../hub';
 import { RealtimeServer } from './protocols';
 
@@ -123,20 +124,30 @@ export class RealtimeServerImplementation implements RealtimeServer {
 
             this.Hub.sendTo(Socket, { type: 'pong', payload: {} });
 
-        } else if (oEvent?.type === 'typing' && this.allowTyping(Socket, oEvent.payload.ConversationId)) {
+        } else if (oEvent?.type === 'typing') {
 
-            this.forwardTyping(UserId, oEvent.payload.ConversationId);
+            this.onTyping(Socket, UserId, oEvent.payload.ConversationId, oEvent.payload.Activity ?? 'typing');
 
         }
 
     }
 
 
-    private allowTyping(Socket: WebSocket, ConversationId: string): boolean {
+    private onTyping(Socket: WebSocket, UserId: string, ConversationId: string, Activity: ChatActivity): void {
+
+        if (this.allowTyping(Socket, ConversationId, Activity)) {
+            this.forwardTyping(UserId, ConversationId, Activity);
+        }
+
+    }
+
+
+    private allowTyping(Socket: WebSocket, ConversationId: string, Activity: ChatActivity): boolean {
 
         const oSentAt = this.typingSentAt.get(Socket) ?? new Map<string, number>();
         const iNow = Date.now();
-        const iLastSent = oSentAt.get(ConversationId);
+        const sKey = `${ConversationId}:${Activity}`;
+        const iLastSent = oSentAt.get(sKey);
 
         this.typingSentAt.set(Socket, oSentAt);
 
@@ -144,7 +155,7 @@ export class RealtimeServerImplementation implements RealtimeServer {
             return false;
         }
 
-        oSentAt.set(ConversationId, iNow);
+        oSentAt.set(sKey, iNow);
 
         if (oSentAt.size > TYPING_MAX_TRACKED_CONVERSATIONS) {
 
@@ -161,10 +172,10 @@ export class RealtimeServerImplementation implements RealtimeServer {
     }
 
 
-    private forwardTyping(UserId: string, ConversationId: string): void {
+    private forwardTyping(UserId: string, ConversationId: string, Activity: ChatActivity): void {
 
         this.Presence.typingRecipients(UserId, ConversationId)
-            .then((aUserIds) => this.Hub.publish(aUserIds, { type: 'typing', payload: { ConversationId, UserId } }))
+            .then((aUserIds) => this.Hub.publish(aUserIds, { type: 'typing', payload: { ConversationId, UserId, Activity } }))
             .catch((oError: unknown) => this.log.error(oError));
 
     }
@@ -187,7 +198,15 @@ export class RealtimeServerImplementation implements RealtimeServer {
             }
 
             if (oEvent.type === 'typing' && 'ConversationId' in oPayload && typeof oPayload.ConversationId === 'string') {
-                return { type: 'typing', payload: { ConversationId: oPayload.ConversationId } };
+
+                const oActivity = this.parseActivity('Activity' in oPayload ? oPayload.Activity : undefined);
+
+                if (oActivity === null) {
+                    return null;
+                }
+
+                return { type: 'typing', payload: { ConversationId: oPayload.ConversationId, Activity: oActivity } };
+
             }
 
             return null;
@@ -197,6 +216,17 @@ export class RealtimeServerImplementation implements RealtimeServer {
             return null;
 
         }
+
+    }
+
+
+    private parseActivity(Value: unknown): ChatActivity | undefined | null {
+
+        if (Value === undefined) {
+            return undefined;
+        }
+
+        return CHAT_ACTIVITIES.find((sActivity) => sActivity === Value) ?? null;
 
     }
 

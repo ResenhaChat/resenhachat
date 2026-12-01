@@ -413,6 +413,16 @@ async function viewOnceChecks(sDavi, sAna, sJoao, oAnaWs) {
     oJoaoWs.socket.send(JSON.stringify({ type: 'typing', payload: { ConversationId: PROJETO } }));
     await wait(300);
     check('typing em conversa alheia e ignorado', oAnaWs.events.filter((o) => o.type === 'typing').length === 1, oAnaWs.events);
+    oAnaWs.socket.send(JSON.stringify({ type: 'typing', payload: { ConversationId: GERAL, Activity: 'recording' } }));
+    await wait(300);
+    check('typing recording chega ao outro membro', oJoaoWs.events.some((o) => o.type === 'typing' && o.payload.UserId === ANA && o.payload.Activity === 'recording'), oJoaoWs.events);
+    oAnaWs.socket.send(JSON.stringify({ type: 'typing', payload: { ConversationId: GERAL } }));
+    await wait(300);
+    check('typing sem Activity chega como typing', oJoaoWs.events.some((o) => o.type === 'typing' && o.payload.UserId === ANA && o.payload.Activity === 'typing'), oJoaoWs.events);
+    const iAnaTypingBefore = oJoaoWs.events.filter((o) => o.type === 'typing' && o.payload.UserId === ANA).length;
+    oAnaWs.socket.send(JSON.stringify({ type: 'typing', payload: { ConversationId: GERAL, Activity: 'hack' } }));
+    await wait(300);
+    check('typing com Activity invalida descartado', oJoaoWs.events.filter((o) => o.type === 'typing' && o.payload.UserId === ANA).length === iAnaTypingBefore, oJoaoWs.events);
 
     const oOnline = await http('GET', '/service/Chat/People?$select=ID,IsOnline', sDavi);
     check('People.IsOnline via hub', find(oOnline.body.value, ANA)?.IsOnline === true && find(oOnline.body.value, DAVI)?.IsOnline === false, oOnline.body);

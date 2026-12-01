@@ -1,3 +1,11 @@
+/**
+ * Contrato de eventos WebSocket (/ws) com o front.
+ *
+ * Eventos S→C são avisos: o front relê os dados pelo OData. Eventos C→S são efêmeros e nunca vão para o banco.
+ * `typing` carrega `Activity` ('typing' | 'recording' | 'uploading'); cliente antigo que não envia `Activity` é tratado como 'typing'.
+ */
+export type ChatActivity = 'typing' | 'recording' | 'uploading';
+
 export type RealtimeEvent =
     | { type: 'presence.snapshot'; payload: { OnlineUserIds: string[] } }
     | { type: 'presence.changed'; payload: { UserId: string; IsOnline: boolean; LastSeenAt: string | null } }
@@ -9,11 +17,11 @@ export type RealtimeEvent =
     | { type: 'members.changed'; payload: { ConversationId: string } }
     | { type: 'conversation.left'; payload: { ConversationId: string; Reason: 'left' | 'removed' } }
     | { type: 'message.viewed'; payload: { ConversationId: string; MessageId: string; UserId: string } }
-    | { type: 'typing'; payload: { ConversationId: string; UserId: string } }
+    | { type: 'typing'; payload: { ConversationId: string; UserId: string; Activity: ChatActivity } }
     | { type: 'ping'; payload: Record<string, never> }
     | { type: 'pong'; payload: Record<string, never> };
 
 export type ClientEvent =
-    | { type: 'typing'; payload: { ConversationId: string } }
+    | { type: 'typing'; payload: { ConversationId: string; Activity?: ChatActivity } }
     | { type: 'ping'; payload: Record<string, never> }
     | { type: 'pong'; payload: Record<string, never> };
